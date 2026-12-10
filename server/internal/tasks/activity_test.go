@@ -82,11 +82,11 @@ func TestActivityIsPerFamilyAndPrivateStaysPrivate(t *testing.T) {
 	f := newFixture(t)
 	f.svc.Create(f.ann, daily("Diary")) // private
 	book, _ := f.svc.CreateBook(f.ann, BookInput{Name: "Chores"})
-	if got := f.lines(f.ann, ActivityQuery{}); !has(got, "Ann created the task “Diary”") || !has(got, "Ann created the recipe book “Chores”") {
+	if got := f.lines(f.ann, ActivityQuery{}); !has(got, "Ann created the task “Diary”") || !has(got, "Ann created the task list “Chores”") {
 		t.Errorf("ann's own log: %v", got)
 	}
 	got := f.lines(f.bob, ActivityQuery{})
-	if has(got, "Diary") || !has(got, "Ann created the recipe book “Chores”") {
+	if has(got, "Diary") || !has(got, "Ann created the task list “Chores”") {
 		t.Errorf("bob sees %v; want the family's book but not ann's private task", got)
 	}
 	f.svc.SetBookOn(f.bob, book, true) // nothing to turn on: no entry
@@ -98,7 +98,7 @@ func TestActivityIsPerFamilyAndPrivateStaysPrivate(t *testing.T) {
 	admin := f.adminUser()
 	f.svc.UpdateBook(admin, book, BookInput{Name: "House chores"})
 	got = f.lines(f.ann, ActivityQuery{Type: store.SubjectBook})
-	if !has(got, "Root (administrator) edited the recipe book “House chores”") {
+	if !has(got, "Root (administrator) edited the task list “House chores”") {
 		t.Errorf("ann's book log: %v", got)
 	}
 	if got := f.lines(admin, ActivityQuery{FamilyID: f.fam}); !has(got, "Diary") {

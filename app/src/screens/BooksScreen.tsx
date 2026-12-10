@@ -61,14 +61,14 @@ export function BooksScreen({ api, reloadKey, onBack, onOpen, onNew, onError }: 
   const searching = q.trim() !== '';
   const sections = lists
     ? [
-        { title: 'Your books', data: lists.mine, empty: searching ? 'None of your books matches.' : 'No recipe books yet.' },
-        { title: 'Public books', data: lists.public, empty: searching ? 'No public book matches.' : 'No public books yet.' },
+        { title: 'Your task lists', data: lists.mine, empty: searching ? 'None of your task lists matches.' : 'No task lists yet.' },
+        { title: 'Public task lists', data: lists.public, empty: searching ? 'No public task list matches.' : 'No public task lists yet.' },
       ]
     : [];
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title="Recipe books" onBack={onBack} right={<Button small kind="ghost" title="New" onPress={onNew} />} />
+      <Header title="Task lists" onBack={onBack} right={<Button small kind="ghost" title="New" onPress={onNew} />} />
       <SectionList
         sections={sections}
         keyExtractor={(b) => String(b.id)}
@@ -80,11 +80,11 @@ export function BooksScreen({ api, reloadKey, onBack, onOpen, onNew, onError }: 
             <TextInput
               value={q}
               onChangeText={setQ}
-              placeholder="Book name contains…"
+              placeholder="List name contains…"
               placeholderTextColor={t.muted}
               autoCorrect={false}
               returnKeyType="search"
-              accessibilityLabel="Search recipe books by name"
+              accessibilityLabel="Search task lists by name"
               style={[styles.search, { color: t.fg, backgroundColor: t.card, borderColor: t.line }]}
             />
             <ErrorText>{error}</ErrorText>

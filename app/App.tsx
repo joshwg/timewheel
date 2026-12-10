@@ -216,6 +216,7 @@ function Main() {
           <TaskListScreen
             api={api}
             me={me?.user.id ?? 0}
+            username={me?.user.username ?? ''}
             inFamily={!!me?.family}
             reloadKey={reloadKey}
             banner={banner}

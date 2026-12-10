@@ -216,7 +216,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := int64(config.HTTPMaxBody)
 	if r.URL.Path == "/books/import" || r.URL.Path == "/api/v1/books/import" {
-		limit = bookImportBodyMax // a recipe book file
+		limit = bookImportBodyMax // a task list file
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.Mux.ServeHTTP(w, r)
@@ -446,11 +446,11 @@ var messages = map[string]string{
 	"family":    "Family created.",
 	"reset":     "Password set. That user's sessions and phones were signed out.",
 	"loggedout": "You're logged out.",
-	"book":      "Recipe book created. Add tasks to it below.",
+	"book":      "Task list created. Add tasks to it below.",
 	"imported":  "Imported. Its tasks are paused: turn them on all at once or one at a time.",
-	"added":     "Added to the recipe book.",
-	"unbooked":  "Taken out of the recipe book. The task stays.",
-	"removed":   "Taken out of the book. Its task stays.",
+	"added":     "Added to the task list.",
+	"unbooked":  "Taken out of the task list. The task stays.",
+	"removed":   "Taken out of the list. Its task stays.",
 	"turnedon":  "Turned on.",
 	"turnedoff": "Paused.",
 }
@@ -644,7 +644,7 @@ type devicesView struct {
 type rowData struct {
 	T     store.Task
 	Now   time.Time
-	Books []store.BookLink // the recipe books holding it
+	Books []store.BookLink // the task lists holding it
 }
 
 // relative says roughly how far away a duration is.

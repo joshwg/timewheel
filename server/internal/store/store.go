@@ -47,8 +47,8 @@ var (
 	ErrUsernameTaken = errors.New("that username is already taken")
 	ErrFamilyTaken   = errors.New("a family with that name already exists")
 	ErrLastAdmin     = errors.New("can't remove the last administrator")
-	ErrBookNameTaken = errors.New("you already have a recipe book with that name")
-	ErrRecipeExists  = errors.New("that book already has a task with that title")
+	ErrBookNameTaken = errors.New("you already have a task list with that name")
+	ErrRecipeExists  = errors.New("that task list already has a task with that title")
 )
 
 // Store is an open database.

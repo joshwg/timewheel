@@ -111,7 +111,7 @@ func CanSeeActivity(u store.User, a store.Activity) bool {
 // the notifications tasks sent.
 var ActivityTypes = []struct{ Key, Label string }{
 	{"", "Everything"}, {store.SubjectTask, "Tasks"}, {"notified", "Notifications"},
-	{store.SubjectBook, "Recipe books"}, {store.SubjectDevice, "Devices"},
+	{store.SubjectBook, "Task lists"}, {store.SubjectDevice, "Devices"},
 }
 
 // ActivityQuery is what to list.
@@ -227,14 +227,14 @@ func DescribeActivity(a store.Activity) ActivityLine {
 			what = a.Detail // "3 task(s)", from turning a whole book on or off
 		}
 		l.What = map[string]string{
-			"created":   "created the recipe book " + q,
-			"edited":    "edited the recipe book " + q,
-			"deleted":   "deleted the recipe book " + q,
-			"imported":  "imported the recipe book " + q,
-			"added":     "added " + what + " to the recipe book " + q,
-			"removed":   "took " + what + " out of the recipe book " + q,
-			"turned on": "turned on " + what + " in the recipe book " + q,
-			"paused":    "paused " + what + " in the recipe book " + q,
+			"created":   "created the task list " + q,
+			"edited":    "edited the task list " + q,
+			"deleted":   "deleted the task list " + q,
+			"imported":  "imported the task list " + q,
+			"added":     "added " + what + " to the task list " + q,
+			"removed":   "took " + what + " out of the task list " + q,
+			"turned on": "turned on " + what + " in the task list " + q,
+			"paused":    "paused " + what + " in the task list " + q,
 		}[a.Kind]
 		if a.Kind != "edited" && a.Kind != "imported" {
 			l.Detail = ""

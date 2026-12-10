@@ -208,6 +208,12 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		u.DisplayName, u.Email, u.IsAdmin, u.Disabled = a.DisplayName, a.Email, a.IsAdmin, a.Disabled
 		s.renderUser(w, r, http.StatusBadRequest, u, err.Error())
 	}
+	// An administrator can't take away their own access (another one can).
+	if u.ID == currentUser(r).ID && (!a.IsAdmin || a.Disabled) {
+		a.IsAdmin, a.Disabled = true, false
+		fail(errors.New("You can't remove your own administrator status or disable your own account. Another administrator can."))
+		return
+	}
 	var err error
 	if a.FamilyID, err = s.familyFromForm(r); err != nil {
 		fail(err)

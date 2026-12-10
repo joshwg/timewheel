@@ -72,7 +72,7 @@ func (s *Server) renderBooks(w http.ResponseWriter, r *http.Request, status int,
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, r, status, "books", page{Title: "Recipe books", Err: errMsg, Data: d})
+	s.render(w, r, status, "books", page{Title: "Task lists", Err: errMsg, Data: d})
 }
 
 func (s *Server) booksPage(w http.ResponseWriter, r *http.Request) {
@@ -120,13 +120,13 @@ func (s *Server) importFile(w http.ResponseWriter, r *http.Request) {
 	}
 	file, _, err := r.FormFile("file")
 	if err != nil {
-		fail("Choose a recipe book file to import.")
+		fail("Choose a task list file to import.")
 		return
 	}
 	defer file.Close()
 	var f tasks.BookFile
 	if err := json.NewDecoder(io.LimitReader(file, config.BookFileMaxBytes)).Decode(&f); err != nil {
-		fail("That file isn't a Timewheel recipe book.")
+		fail("That file isn't a Timewheel task list.")
 		return
 	}
 	id, err := s.cfg.Tasks.ImportFile(currentUser(r), f)
@@ -265,7 +265,7 @@ func (s *Server) bookAct(w http.ResponseWriter, r *http.Request, msg string, edi
 	case errors.Is(err, tasks.ErrBookForbidden), errors.Is(err, tasks.ErrForbidden):
 		s.renderBook(w, r, http.StatusForbidden, b, edit, sentence(err.Error()))
 	case errors.Is(err, store.ErrNotFound):
-		s.renderBook(w, r, http.StatusNotFound, b, edit, "That task or recipe isn't there any more.")
+		s.renderBook(w, r, http.StatusNotFound, b, edit, "That task isn't there any more.")
 	case errors.Is(err, store.ErrConflict):
 		s.renderBook(w, r, http.StatusConflict, b, edit, sentence(err.Error()))
 	default:
@@ -364,7 +364,7 @@ func (s *Server) addTaskToBook(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &inv):
 		s.taskProblem(w, r, t.ID, http.StatusConflict, inv.Msg)
 	case errors.Is(err, store.ErrNotFound):
-		s.taskProblem(w, r, t.ID, http.StatusBadRequest, "choose one of your recipe books")
+		s.taskProblem(w, r, t.ID, http.StatusBadRequest, "choose one of your task lists")
 	case errors.Is(err, tasks.ErrBookForbidden):
 		s.taskProblem(w, r, t.ID, http.StatusForbidden, err.Error())
 	default:
@@ -385,7 +385,7 @@ func (s *Server) removeTaskFromBook(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		redirect(w, r, fmt.Sprintf("/tasks/%d", t.ID), "unbooked")
 	case errors.Is(err, store.ErrNotFound):
-		s.taskProblem(w, r, t.ID, http.StatusNotFound, "that recipe book doesn't hold this task")
+		s.taskProblem(w, r, t.ID, http.StatusNotFound, "that task list doesn't hold this task")
 	case errors.Is(err, tasks.ErrBookForbidden):
 		s.taskProblem(w, r, t.ID, http.StatusForbidden, err.Error())
 	default:
@@ -452,7 +452,7 @@ var fileNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9]+`)
 func bookFileName(name string) string {
 	base := strings.Trim(strings.ToLower(fileNameUnsafe.ReplaceAllString(name, "-")), "-")
 	if base == "" {
-		base = "recipe-book"
+		base = "task-list"
 	}
 	return base + ".timewheel.json"
 }

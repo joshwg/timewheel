@@ -2,7 +2,7 @@
 // and Skip buttons), what is coming up, and paused or finished tasks,
 // with a search and (under "Filter and sort") the website's filters and
 // sort orders.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { Activity, Api, Task } from '../api';
@@ -24,6 +24,7 @@ import {
 } from '../filters';
 import { relative, when } from '../format';
 import { dismissTask } from '../notifications';
+import { loadTimeframe, saveTimeframe } from '../storage';
 import { useTheme } from '../theme';
 import { BookIcon, Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
 import { ActivityList } from '../ActivityList';
@@ -42,6 +43,7 @@ type Props = {
   onOpenBook: (id: number) => void;
   onError: (err: unknown) => void;
   me: number; // the signed-in user's id, for the "Who" filter
+  username: string; // whose timeframe to remember ('' while unknown)
   inFamily: boolean; // the "Who" filter matters
 };
 
@@ -57,6 +59,7 @@ export function TaskListScreen({
   onOpenBook,
   onError,
   me,
+  username,
   inFamily,
 }: Props) {
   const t = useTheme();
@@ -71,6 +74,25 @@ export function TaskListScreen({
   const [filtering, setFiltering] = useState(false); // the filter panel is open
   const change = (part: Partial<Filter>) => setFilter((f) => ({ ...f, ...part }));
   const { q, frame } = filter;
+
+  // The timeframe sticks: the last one chosen comes back, per person.
+  const frameLoaded = useRef(false);
+  useEffect(() => {
+    if (!username) return;
+    let live = true;
+    loadTimeframe(username).then((saved) => {
+      if (!live) return;
+      const known = TIMEFRAMES.find((f) => f.key === saved);
+      if (known) setFilter((f) => ({ ...f, frame: known.key }));
+      frameLoaded.current = true;
+    });
+    return () => {
+      live = false;
+    };
+  }, [username]);
+  useEffect(() => {
+    if (username && frameLoaded.current) saveTimeframe(username, frame).catch(() => {});
+  }, [username, frame]);
   const [today, setToday] = useState<{ entries: Activity[]; more: boolean } | null>(null);
 
   // Search a moment after typing stops; a new search starts with a few matches.
@@ -127,9 +149,9 @@ export function TaskListScreen({
   const books = new Map<number, string>();
   for (const x of list ?? []) for (const b of x.books ?? []) books.set(b.id, b.name);
   const bookOptions: { key: number; label: string }[] = [
-    { key: 0, label: 'Any book' },
+    { key: 0, label: 'Any task list' },
     ...[...books].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ key: id, label: name })),
-    { key: NO_BOOK, label: 'In no book' },
+    { key: NO_BOOK, label: 'In no task list' },
   ];
   const narrowedBy = isNarrowed(filter);
   const due = shown.filter((x) => x.status === 'due' || x.status === 'overdue');
@@ -163,8 +185,8 @@ export function TaskListScreen({
         title="Tasks"
         right={
           <View style={styles.headerLinks}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Recipe books" onPress={onBooks} hitSlop={12}>
-              <Text style={{ color: t.accent, fontSize: 16 }}>Books</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Task lists" onPress={onBooks} hitSlop={12}>
+              <Text style={{ color: t.accent, fontSize: 16 }}>Task lists</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} hitSlop={12}>
               <Text style={{ color: t.accent, fontSize: 16 }}>Settings</Text>
@@ -213,7 +235,7 @@ export function TaskListScreen({
                 {chips('Status', STATUSES, filter.status, (status) => change({ status }))}
                 {chips('Schedule', REPEATS, filter.repeat, (repeat) => change({ repeat }))}
                 {inFamily ? chips('Whose', WHOS, filter.who, (who) => change({ who })) : null}
-                {books.size > 0 || filter.book !== 0 ? chips('Recipe book', bookOptions, filter.book, (book) => change({ book })) : null}
+                {books.size > 0 || filter.book !== 0 ? chips('Task list', bookOptions, filter.book, (book) => change({ book })) : null}
                 {chips('Sort by', SORTS as Option<string>[], filter.sort, (sort) => change({ sort: sort as Filter['sort'] }))}
               </View>
             ) : null}
@@ -309,7 +331,7 @@ export function TaskListScreen({
                 {item.shared ? ` · ${item.assignee_name || 'Family'}` : ''}
               </Text>
               {item.books?.length ? (
-                <View style={styles.inBooks} accessibilityLabel={`In recipe books: ${item.books.map((b) => b.name).join(', ')}`}>
+                <View style={styles.inBooks} accessibilityLabel={`In task lists: ${item.books.map((b) => b.name).join(', ')}`}>
                   <BookIcon color={t.accent} size={12} />
                   <Text style={{ color: t.accent, fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
                     {item.books.map((b) => b.name).join(', ')}

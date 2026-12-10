@@ -59,11 +59,12 @@ type frameLink struct {
 }
 
 // readFilter reads the Tasks page's search, filters and sort order from
-// the address; anything unknown is the default.
-func readFilter(r *http.Request) tasks.Filter {
+// the address (the timeframe, when it has none, from the last one chosen:
+// see timeframe); anything unknown is the default.
+func readFilter(w http.ResponseWriter, r *http.Request) tasks.Filter {
 	q := r.URL.Query()
 	f := tasks.Filter{Q: strings.TrimSpace(q.Get("q")), All: q.Get("all") == "1",
-		Frame: tasks.OptionKey(tasks.Timeframes, q.Get("when")), Status: tasks.OptionKey(tasks.Statuses, q.Get("status")),
+		Frame: timeframe(w, r), Status: tasks.OptionKey(tasks.Statuses, q.Get("status")),
 		Repeat: tasks.OptionKey(tasks.Repeats, q.Get("repeat")), Who: tasks.OptionKey(tasks.Whos, q.Get("who")),
 		Sort: tasks.OptionKey(tasks.Sorts, q.Get("sort"))}
 	if book, err := strconv.ParseInt(q.Get("book"), 10, 64); err == nil && (book > 0 || book == tasks.NoBook) {
@@ -106,7 +107,7 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		s.serverError(w, err)
 		return
 	}
-	f := readFilter(r)
+	f := readFilter(w, r)
 	d := homeData{F: f, Any: len(list) > 0, InFamily: u.FamilyID != nil, MinChars: config.TaskSearchAllMinChars,
 		HidePaused: hidePaused(w, r), Opts: filterOptions{tasks.Statuses, tasks.Repeats, tasks.Whos, tasks.Sorts}}
 	if d.HidePaused && f.Status != "paused" { // asking for paused ones shows them
@@ -127,9 +128,9 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 	sort.Slice(d.Params, func(i, j int) bool { return d.Params[i].Name < d.Params[j].Name })
 	for _, fr := range tasks.Timeframes {
 		v := filterValues(f)
-		v.Del("when")
-		if fr.Key != "" {
-			v.Set("when", fr.Key)
+		v.Set("when", fr.Key)
+		if fr.Key == "" {
+			v.Set("when", frameAll) // remembered too
 		}
 		d.Frames = append(d.Frames, frameLink{Label: fr.Label, URL: homeLink(v), On: fr.Key == f.Frame})
 	}
@@ -193,13 +194,39 @@ func hidePaused(w http.ResponseWriter, r *http.Request) bool {
 	return err == nil && c.Value == "1"
 }
 
+// timeframeCookie remembers the Tasks page's timeframe for upcoming tasks
+// in the browser, as hidePausedCookie does its box.
+const timeframeCookie = "tw_when"
+
+// frameAll is the address's "when" value for every upcoming task: unlike no
+// value, it replaces the remembered timeframe.
+const frameAll = "all"
+
+// timeframe returns the Tasks page's timeframe: the address's "when"
+// (which it remembers, on a GET), or else the one last chosen.
+func timeframe(w http.ResponseWriter, r *http.Request) string {
+	if v, ok := r.URL.Query()["when"]; ok && r.Method == http.MethodGet {
+		frame := tasks.OptionKey(tasks.Timeframes, v[0]) // "all" and unknown keys: ""
+		c := &http.Cookie{Name: timeframeCookie, Value: frame, Path: "/", MaxAge: 400 * 24 * 3600, SameSite: http.SameSiteLaxMode}
+		if frame == "" {
+			c.MaxAge = -1
+		}
+		http.SetCookie(w, c)
+		return frame
+	}
+	if c, err := r.Cookie(timeframeCookie); err == nil {
+		return tasks.OptionKey(tasks.Timeframes, c.Value)
+	}
+	return ""
+}
+
 // ---- one task ----
 
 type taskData struct {
 	Task    store.Task
 	Events  []store.Event
-	InBooks []store.BookLink // the recipe books holding it
-	Books   []store.Book     // the user's other recipe books, to add it to
+	InBooks []store.BookLink // the task lists holding it
+	Books   []store.Book     // the user's other task lists, to add it to
 }
 
 // loadTask finds the {id} task the user may see, answering 404 otherwise.

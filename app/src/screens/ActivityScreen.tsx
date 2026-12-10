@@ -13,7 +13,7 @@ const TYPES: { key: ActivityType; label: string }[] = [
   { key: '', label: 'Everything' },
   { key: 'task', label: 'Tasks' },
   { key: 'notified', label: 'Notifications' },
-  { key: 'book', label: 'Recipe books' },
+  { key: 'book', label: 'Task lists' },
   { key: 'device', label: 'Devices' },
 ];
 

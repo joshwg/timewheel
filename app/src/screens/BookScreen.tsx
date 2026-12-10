@@ -112,7 +112,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
     if (!book) return;
     try {
       const file = await api.exportBook(book.id);
-      await Share.share({ title: `${book.name} (Timewheel recipe book)`, message: JSON.stringify(file, null, 2) });
+      await Share.share({ title: `${book.name} (Timewheel task list)`, message: JSON.stringify(file, null, 2) });
     } catch (err) {
       setError((err as Error).message);
       onError(err);
@@ -121,7 +121,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
 
   const remove = () => {
     if (!book) return;
-    Alert.alert('Delete book', `Delete the recipe book “${book.name}”? Tasks made from it stay.`, [
+    Alert.alert('Delete task list', `Delete the task list “${book.name}”? Tasks made from it stay.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -165,7 +165,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   if (editing) {
     return (
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <Header title={id === null ? 'New recipe book' : 'Edit book'} onBack={id === null ? onBack : () => setEditing(null)} />
+        <Header title={id === null ? 'New task list' : 'Edit task list'} onBack={id === null ? onBack : () => setEditing(null)} />
         <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
           <ErrorText>{error}</ErrorText>
           <Card>
@@ -220,7 +220,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
             kind="ghost"
             title="Remove"
             onPress={() =>
-              Alert.alert('Remove task', `Take “${r.title}” out of this book? Its task stays.`, [
+              Alert.alert('Remove task', `Take “${r.title}” out of this list? Its task stays.`, [
                 { text: 'Cancel', style: 'cancel' },
                 { text: 'Remove', style: 'destructive', onPress: () => run(`x${r.id}`, () => api.removeRecipe(book.id, r.id)) },
               ])
@@ -233,7 +233,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title={book?.name ?? 'Recipe book'} onBack={onBack} right={book?.can_edit ? (
+      <Header title={book?.name ?? 'Task list'} onBack={onBack} right={book?.can_edit ? (
         <Button small kind="ghost" title="Edit" onPress={() => setEditing({ name: book.name, description: book.description, public: book.public })} />
       ) : null} />
       <ScrollView
@@ -251,11 +251,11 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
               </Hint>
               {book.description ? <Text style={{ color: t.fg, marginTop: 6 }}>{book.description}</Text> : null}
               <View style={styles.row}>
-                {book.can_import ? <Button title="Import into my books" busy={busy === 'import'} onPress={importIt} /> : null}
+                {book.can_import ? <Button title="Import into my task lists" busy={busy === 'import'} onPress={importIt} /> : null}
                 <Button kind="ghost" title="Share export" onPress={exportIt} />
               </View>
               {book.can_import ? (
-                <Hint>Importing gives you your own copy with a task for each recipe, all paused until you turn them on.</Hint>
+                <Hint>Importing gives you your own copy with a task for each one in it, all paused until you turn them on.</Hint>
               ) : null}
             </Card>
 
@@ -268,7 +268,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
                 </View>
               ) : null}
             </View>
-            {book.recipes.length === 0 ? <Hint style={{ marginBottom: 10 }}>No tasks in this book yet.</Hint> : null}
+            {book.recipes.length === 0 ? <Hint style={{ marginBottom: 10 }}>No tasks in this list yet.</Hint> : null}
             {book.recipes.map(recipeRow)}
 
             {book.can_edit ? (
@@ -277,7 +277,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
               ) : (
                 <Card style={{ marginTop: 6 }}>
                   <Label>Tick the tasks to add</Label>
-                  {adding.length === 0 ? <Hint style={{ marginTop: 0 }}>All your tasks are in this book already.</Hint> : null}
+                  {adding.length === 0 ? <Hint style={{ marginTop: 0 }}>All your tasks are in this list already.</Hint> : null}
                   {adding.map((task) => {
                     const on = ticked.includes(task.id);
                     return (
@@ -327,7 +327,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
               )
             ) : null}
 
-            {book.can_delete ? <Button kind="danger" title="Delete book" onPress={remove} style={{ marginTop: 20 }} /> : null}
+            {book.can_delete ? <Button kind="danger" title="Delete list" onPress={remove} style={{ marginTop: 20 }} /> : null}
           </>
         ) : !error ? (
           <Hint>Loading…</Hint>

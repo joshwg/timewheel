@@ -56,10 +56,10 @@
   </div>
   {{end}}
   <form method="post" action="/tasks/{{$t.ID}}/book" class="row add-to-book">
-    <select name="book" aria-label="Recipe book" required{{if not .Data.Books}} disabled{{end}}>
-      {{if .Data.Books}}<option value="">Add to a recipe book…</option>
+    <select name="book" aria-label="Task list" required{{if not .Data.Books}} disabled{{end}}>
+      {{if .Data.Books}}<option value="">Add to a task list…</option>
       {{range .Data.Books}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-      {{else}}<option value="">It's in all your recipe books</option>{{end}}
+      {{else}}<option value="">It's in all your task lists</option>{{end}}
     </select>
     <button class="ghost"{{if not .Data.Books}} disabled{{end}}>Add</button>
   </form>

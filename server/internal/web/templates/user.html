@@ -1,5 +1,6 @@
 {{define "content"}}
 {{$u := .Data.Edit}}
+{{$self := eq $u.ID .User.ID}}
 <p class="crumbs"><a href="/admin/users">← Users</a></p>
 <h1>{{$u.Name}} <small class="hint">{{$u.Username}}</small>{{if $u.Disabled}} <span class="pill paused">disabled</span>{{end}}</h1>
 <div class="grid2">
@@ -14,8 +15,16 @@
         {{range .Data.Families}}<option value="{{.ID}}"{{if idEq $u.FamilyID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
       </select>
     </label>
+    {{if $self}}
+    {{/* An administrator can't take away their own access: the boxes are fixed, and the server checks too. */}}
+    <input type="hidden" name="admin" value="1">
+    <label class="inline"><input type="checkbox" checked disabled aria-describedby="self-admin"> Administrator</label>
+    <label class="inline"><input type="checkbox" disabled aria-describedby="self-admin"> Disabled (can't log in; gets no notifications)</label>
+    <p class="hint" id="self-admin">You can't remove your own administrator status or disable your own account. Another administrator can.</p>
+    {{else}}
     <label class="inline"><input type="checkbox" name="admin" value="1"{{if $u.IsAdmin}} checked{{end}}> Administrator</label>
     <label class="inline"><input type="checkbox" name="disabled" value="1"{{if $u.Disabled}} checked{{end}}> Disabled (can't log in; gets no notifications)</label>
+    {{end}}
     <div class="row"><button data-save>Save</button> <span class="unsaved" data-unsaved-note hidden>Unsaved changes</span></div>
   </form>
   <p class="hint">Time zone: {{$u.Timezone}} · Created {{date $u.CreatedAt}} · Owns {{.Data.Tasks}} task(s).
@@ -38,7 +47,6 @@
 </section>
 </div>
 
-{{$self := eq $u.ID .User.ID}}
 {{if not $self}}<p class="hint">Changes you make below are made for {{$u.Name}}, who is notified of each one.</p>{{end}}
 <section class="card">
   <div class="page-head"><h2>Tasks</h2><a class="button ghost small" href="/tasks/new{{if not $self}}?for={{$u.ID}}{{end}}">+ New task{{if not $self}} for {{$u.Name}}{{end}}</a></div>
@@ -47,14 +55,14 @@
   {{else}}<p class="hint">No tasks.</p>{{end}}
 </section>
 <section class="card">
-  <h2>Recipe books</h2>
+  <h2>Task lists</h2>
   {{if .Data.Books}}
   <ul class="plain">{{range .Data.Books}}<li><a href="/books/{{.ID}}">{{.Name}}</a> <small class="hint">{{.RecipeCount}} task(s){{if .Public}} · public{{end}}{{if ne .OwnerID $u.ID}} · {{.OwnerName}}'s{{end}}</small></li>{{end}}</ul>
-  {{else}}<p class="hint">No recipe books.</p>{{end}}
+  {{else}}<p class="hint">No task lists.</p>{{end}}
   <form method="post" action="/books" class="row">
     {{if not $self}}<input type="hidden" name="for" value="{{$u.ID}}">{{end}}
-    <input name="name" maxlength="80" required placeholder="New book name" aria-label="New recipe book name">
-    <button class="ghost">Create book{{if not $self}} for {{$u.Name}}{{end}}</button>
+    <input name="name" maxlength="80" required placeholder="New task list name" aria-label="New task list name">
+    <button class="ghost">Create task list{{if not $self}} for {{$u.Name}}{{end}}</button>
   </form>
 </section>
 <p><a class="button ghost" href="/activity?user={{$u.ID}}">Activity by or about {{$u.Name}}</a></p>

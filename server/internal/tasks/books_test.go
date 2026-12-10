@@ -49,7 +49,7 @@ func TestBookNamesAndRecipesAreUnique(t *testing.T) {
 		t.Errorf("name = %q, want spaces tidied", b.Name)
 	}
 	// Bob is in Ann's family: the name is taken for him too, case ignored.
-	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "POOL CARE"}); !isInvalid(err, "already have a recipe book") {
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "POOL CARE"}); !isInvalid(err, "already have a task list") {
 		t.Errorf("family duplicate: err = %v", err)
 	}
 	// Carl isn't: he may use it.
@@ -58,7 +58,7 @@ func TestBookNamesAndRecipesAreUnique(t *testing.T) {
 	}
 	// The same task, or another with its title, can't go in twice.
 	tid := *f.recipes(book)[0].TaskID
-	if err := f.svc.AddTask(f.ann, book, tid); !isInvalid(err, "already in the recipe book “Pool care”") {
+	if err := f.svc.AddTask(f.ann, book, tid); !isInvalid(err, "already in the task list “Pool care”") {
 		t.Errorf("same task twice: err = %v", err)
 	}
 	// Bob's private task of that title (Ann can't see it) can go in, as
@@ -151,7 +151,7 @@ func TestImportStartsPausedAndTurnsOn(t *testing.T) {
 		t.Errorf("ann sees carl's task state %q", got)
 	}
 
-	if _, err := f.svc.ImportBook(f.carl, public); !isInvalid(err, "already have a recipe book called “Pool care”") {
+	if _, err := f.svc.ImportBook(f.carl, public); !isInvalid(err, "already have a task list called “Pool care”") {
 		t.Errorf("second import: %v", err)
 	}
 
@@ -240,7 +240,7 @@ func TestExportImportFile(t *testing.T) {
 		t.Errorf("bad repeat: %v", err)
 	}
 	bad.Format = "something"
-	if _, err := f.svc.ImportFile(f.carl, bad); !isInvalid(err, "isn't a Timewheel recipe book") {
+	if _, err := f.svc.ImportFile(f.carl, bad); !isInvalid(err, "isn't a Timewheel task list") {
 		t.Errorf("bad format: %v", err)
 	}
 	if mine, _, _ := f.svc.Books(f.carl, ""); len(mine) != 1 {
@@ -257,7 +257,7 @@ func TestCaseFolding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "école"}); !isInvalid(err, "already have a recipe book called “école”") {
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "école"}); !isInvalid(err, "already have a task list called “école”") {
 		t.Errorf("book name, other case: %v", err)
 	}
 	if err := f.svc.UpdateBook(f.ann, book, BookInput{Name: "ÉCOLE", Description: "Jobs for SCHOOL Days"}); err != nil {

@@ -282,3 +282,11 @@ dialog.confirm { max-width: 460px; padding: 20px 22px; border: 1px solid var(--l
 dialog.confirm::backdrop { background: rgba(17, 22, 24, 0.45); }
 dialog.confirm p { margin: 0 0 6px; }
 dialog.confirm .row { justify-content: flex-end; }
+
+/* ---- edit link by a task list's name ---- */
+.edit-link { display: inline-flex; align-items: center; justify-content: center; width: 1.5em; height: 1.5em;
+  margin-left: 2px; border-radius: 8px; color: var(--muted); font-size: 0.8em; vertical-align: 0.1em; }
+.edit-link:hover, .edit-link:focus-visible { color: var(--accent-dark); background: var(--accent-tint, rgba(0, 0, 0, 0.06)); }
+.edit-icon { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#details { scroll-margin-top: 72px; } /* clear of the sticky top bar */
+#details:target { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }

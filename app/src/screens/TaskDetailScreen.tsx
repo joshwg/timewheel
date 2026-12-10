@@ -195,8 +195,8 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
 
             {myBooks !== null || inBooks.length ? (
               <Card>
-                <Label>Recipe books</Label>
-                {inBooks.length === 0 ? <Hint style={{ marginTop: 0, marginBottom: 8 }}>Not in any recipe book.</Hint> : null}
+                <Label>Task lists</Label>
+                {inBooks.length === 0 ? <Hint style={{ marginTop: 0, marginBottom: 8 }}>Not in any task list.</Hint> : null}
                 <View style={styles.books}>
                   {inBooks.map((b) => (
                     <View key={b.id} style={[styles.bookChip, { backgroundColor: t.accentTint }]}>
@@ -239,7 +239,7 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
                     <Button
                       small
                       kind="ghost"
-                      title={addable.length ? 'Add to a recipe book' : myBooks.length ? "It's in all your recipe books" : 'You have no recipe books'}
+                      title={addable.length ? 'Add to a task list' : myBooks.length ? "It's in all your task lists" : 'You have no task lists'}
                       disabled={addable.length === 0}
                       onPress={() => setPicking(true)}
                     />

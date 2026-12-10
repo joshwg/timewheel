@@ -15,7 +15,7 @@ export async function addToBookAsking(api: Api, bookId: number, taskIds: number[
     if (!renamed) throw err;
     const ok = await new Promise<boolean>((resolve) =>
       Alert.alert(
-        'Already in the book',
+        'Already in the list',
         (err as Error).message,
         [
           { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },

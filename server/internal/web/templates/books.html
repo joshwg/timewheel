@@ -20,33 +20,33 @@
 
 {{define "content"}}
 <div class="page-head">
-  <h1>Recipe books</h1>
+  <h1>Task lists</h1>
 </div>
 <form method="get" action="/books" class="row search" role="search" data-live-search>
-  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Book name contains…" aria-label="Search recipe books by name" autocomplete="off">
+  <input type="search" name="q" value="{{.Data.Q}}" placeholder="List name contains…" aria-label="Search task lists by name" autocomplete="off">
   <button class="ghost">Search</button>
   <a href="/books" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
 </form>
 
 <div data-live-results data-live="books" aria-live="polite">
 <section>
-  <h2>Your books</h2>
+  <h2>Your task lists</h2>
   {{if .Data.Mine}}{{template "bookTree" .Data.Mine}}
-  {{else if .Data.Q}}<p class="hint">None of your books has “{{.Data.Q}}” in its name.</p>
-  {{else}}<p class="hint">No recipe books yet. A book is a set of tasks you can share, export and import.</p>{{end}}
+  {{else if .Data.Q}}<p class="hint">None of your task lists has “{{.Data.Q}}” in its name.</p>
+  {{else}}<p class="hint">No task lists yet. A task list is a set of tasks you can share, export and import.</p>{{end}}
 </section>
 
 <section>
-  <h2>Public books</h2>
+  <h2>Public task lists</h2>
   {{if .Data.Public}}{{template "bookTree" .Data.Public}}
-  {{else if .Data.Q}}<p class="hint">No public book has “{{.Data.Q}}” in its name.</p>
-  {{else}}<p class="hint">Nobody else has made a book public yet.</p>{{end}}
+  {{else if .Data.Q}}<p class="hint">No public task list has “{{.Data.Q}}” in its name.</p>
+  {{else}}<p class="hint">Nobody else has made a task list public yet.</p>{{end}}
 </section>
 </div>
 
 <div class="grid2">
 <section class="card">
-  <h2>New book</h2>
+  <h2>New task list</h2>
   <form method="post" action="/books">
     <label>Name <input name="name" value="{{.Data.New.Name}}" maxlength="80" required></label>
     <label>Description <small class="hint">(optional)</small> <textarea name="description" rows="2" maxlength="1000">{{.Data.New.Description}}</textarea></label>
@@ -55,10 +55,10 @@
   </form>
 </section>
 <section class="card">
-  <h2>Import a book</h2>
-  <p class="hint">Import a file exported from Timewheel. You get your own copy of the book and a task for every recipe in it, all paused until you turn them on.</p>
+  <h2>Import a task list</h2>
+  <p class="hint">Import a file exported from Timewheel. You get your own copy of the list and a task for every task in it, all paused until you turn them on.</p>
   <form method="post" action="/books/import" enctype="multipart/form-data">
-    <label>Book file <input type="file" name="file" accept=".json,application/json" required></label>
+    <label>Task list file <input type="file" name="file" accept=".json,application/json" required></label>
     <button>Import</button>
   </form>
 </section>

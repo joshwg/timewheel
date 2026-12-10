@@ -1,12 +1,12 @@
 {{define "content"}}
 {{$b := .Data.Book}}{{$d := .Data}}
-<p class="crumbs"><a href="/books">← Recipe books</a></p>
+<p class="crumbs"><a href="/books">← Task lists</a></p>
 <div class="page-head">
-  <h1>{{$b.Name}} {{if $b.Public}}<span class="badge">Public</span>{{end}}</h1>
+  <h1>{{$b.Name}}{{if $d.CanEdit}} <a class="edit-link" href="#details" data-edit-details title="Edit the list's name and details" aria-label="Edit the list's name and details">{{template "editIcon"}}</a>{{end}} {{if $b.Public}}<span class="badge">Public</span>{{end}}</h1>
   <div class="row">
     <a class="button ghost" href="/books/{{$b.ID}}/export" download>Export</a>
     {{if $d.CanImport}}
-    <form method="post" action="/books/{{$b.ID}}/import"><button>Import into my books</button></form>
+    <form method="post" action="/books/{{$b.ID}}/import"><button>Import into my task lists</button></form>
     {{end}}
   </div>
 </div>
@@ -39,16 +39,16 @@
         {{if eq .State "on"}}
         <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="0"><button class="ghost">Pause</button></form>
         {{else if ne .State "finished"}}
-        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="1"><button title="{{if eq .State "none"}}Make a task from this recipe{{else}}Resume its task{{end}}">Turn on</button></form>
+        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="1"><button title="{{if eq .State "none"}}Make a task from this one{{else}}Resume its task{{end}}">Turn on</button></form>
         {{end}}
         <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/delete" data-confirm="Take “{{.R.Title}}” out of {{$b.Name}}? Its task stays.">
-          <button class="ghost" title="Take it out of the book">Remove</button></form>
+          <button class="ghost" title="Take it out of the list">Remove</button></form>
       </span>
       {{end}}
     </li>
   {{end}}
   </ul>
-  {{else}}<p class="hint">No tasks in this book yet.</p>{{end}}
+  {{else}}<p class="hint">No tasks in this list yet.</p>{{end}}
 
   {{if $d.CanEdit}}
   {{if $d.Tasks}}
@@ -60,13 +60,13 @@
     </ul>
     <button data-pick-submit>Add ticked tasks</button>
   </form>
-  {{else}}<p class="hint">All {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks are in this book already.</p>{{end}}
+  {{else}}<p class="hint">All {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks are in this list already.</p>{{end}}
   {{end}}
 </section>
 
 {{if $d.CanEdit}}
-<section class="card narrow">
-  <h2>Book details</h2>
+<section class="card narrow" id="details">
+  <h2>List details</h2>
   <form method="post" action="/books/{{$b.ID}}" data-track-changes{{if $d.Unsaved}} data-dirty{{end}}>
     <label>Name <input name="name" value="{{$d.Edit.Name}}" maxlength="80" required></label>
     <label>Description <small class="hint">(optional)</small> <textarea name="description" rows="2" maxlength="1000">{{$d.Edit.Description}}</textarea></label>
@@ -74,14 +74,14 @@
     <div class="row"><button data-save>Save</button> <span class="unsaved" data-unsaved-note hidden>Unsaved changes</span></div>
   </form>
   {{if $d.CanDelete}}
-  <form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the recipe book “{{$b.Name}}”? Tasks made from it stay.">
-    <button class="danger">Delete book</button>
+  <form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the task list “{{$b.Name}}”? Tasks made from it stay.">
+    <button class="danger">Delete list</button>
   </form>
   {{end}}
 </section>
 {{else if $d.CanDelete}}
-<form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the recipe book “{{$b.Name}}”?">
-  <button class="danger">Delete book</button>
+<form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the task list “{{$b.Name}}”?">
+  <button class="danger">Delete list</button>
 </form>
 {{end}}
 {{end}}

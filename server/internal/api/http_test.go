@@ -423,12 +423,12 @@ func TestRecipeBooks(t *testing.T) {
 		t.Fatalf("add to book: %s %s", res.Status, body)
 	}
 	if res, body = post(ann, taskPath+"/book", url.Values{"book": {bookID}}); res.StatusCode != http.StatusConflict ||
-		!strings.Contains(body, `<p class="err" role="alert">“Skim pool” is already in the recipe book “Pool care”.</p>`) {
+		!strings.Contains(body, `<p class="err" role="alert">“Skim pool” is already in the task list “Pool care”.</p>`) {
 		t.Fatalf("add twice: %s %s", res.Status, body)
 	}
 	// Same name again: refused, with the form refilled.
 	if res, body = post(ann, "/books", url.Values{"name": {"pool care"}}); res.StatusCode != http.StatusBadRequest ||
-		!strings.Contains(body, "already have a recipe book") {
+		!strings.Contains(body, "already have a task list") {
 		t.Fatalf("duplicate book: %s %s", res.Status, body)
 	}
 	for _, p := range []string{"/books", "/books?q=pool", bookPath, taskPath} {
@@ -498,14 +498,14 @@ func TestRecipeBooks(t *testing.T) {
 		return res, string(b)
 	}
 	bob := e.browser("bob")
-	if res, body = upload(bob, file); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already have a recipe book") {
+	if res, body = upload(bob, file); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already have a task list") {
 		t.Fatalf("bob imports his family's book: %s %s", res.Status, body)
 	}
 	renamed := bytes.Replace(file, []byte(`"name": "Pool care"`), []byte(`"name": "Pool care 2"`), 1)
 	if res, body = upload(bob, renamed); res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("bob imports renamed book: %s %s", res.Status, body)
 	}
-	if res, body = upload(bob, []byte("not json")); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t a Timewheel recipe book") {
+	if res, body = upload(bob, []byte("not json")); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t a Timewheel task list") {
 		t.Fatalf("bad file: %s %s", res.Status, body)
 	}
 }
@@ -646,7 +646,7 @@ func TestAdminActsForUser(t *testing.T) {
 	// A book for Ann, with her task in it.
 	res = post(admin, "/books", url.Values{"for": {"2"}, "name": {"Garden"}})
 	bookPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
-	if got := e.pushedTitle(); !strings.Contains(got, "created the recipe book “Garden”") {
+	if got := e.pushedTitle(); !strings.Contains(got, "created the task list “Garden”") {
 		t.Fatalf("ann was told %q", got)
 	}
 	post(admin, bookPath+"/recipes", url.Values{"task": {strconv.FormatInt(id, 10)}})
@@ -814,8 +814,8 @@ func TestFamilyOfTwo(t *testing.T) {
 		whats = append(whats, x.Who+" "+x.What)
 	}
 	all := strings.Join(whats, "\n")
-	for _, want := range []string{"Bob marked “Water all the plants” done", "Bob created the recipe book “Yard”",
-		"Ann added “Mow lawn” to the recipe book “Yard”", "Ann created the task “Water diary”"} {
+	for _, want := range []string{"Bob marked “Water all the plants” done", "Bob created the task list “Yard”",
+		"Ann added “Mow lawn” to the task list “Yard”", "Ann created the task “Water diary”"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("ann's activity lacks %q:\n%s", want, all)
 		}
@@ -1078,10 +1078,10 @@ func TestTasksInBooks(t *testing.T) {
 		t.Fatalf("task page in Yard:\n%s", b)
 	}
 	post(mow+"/book", url.Values{"book": {id(spring)}})
-	if b := page(mow); !strings.Contains(b, "It's in all your recipe books") || !strings.Contains(b, `<button class="ghost" disabled>Add</button>`) {
+	if b := page(mow); !strings.Contains(b, "It's in all your task lists") || !strings.Contains(b, `<button class="ghost" disabled>Add</button>`) {
 		t.Fatalf("task page in every book:\n%s", b)
 	}
-	if b := page("/"); !strings.Contains(b, `title="In recipe books: Spring, Yard"`) {
+	if b := page("/"); !strings.Contains(b, `title="In task lists: Spring, Yard"`) {
 		t.Fatalf("Tasks page doesn't mark Mow:\n%s", b)
 	}
 	post(mow+"/book/remove", url.Values{"book": {id(yard)}})
@@ -1264,7 +1264,7 @@ func TestTitlesAndEmoji(t *testing.T) {
 	res, body = post(ann, again+"/book", url.Values{"book": {bookID}})
 	if res.StatusCode != http.StatusConflict ||
 		!strings.Contains(body, `<dialog class="confirm" data-modal open`) ||
-		!strings.Contains(body, "The recipe book “🏡 Garden ✨” already has a task called “"+water+"”. Add this one as “"+water+" 2”?") ||
+		!strings.Contains(body, "The task list “🏡 Garden ✨” already has a task called “"+water+"”. Add this one as “"+water+" 2”?") ||
 		!strings.Contains(body, `<button autofocus>Add as “`+water+` 2”</button>`) ||
 		!strings.Contains(body, `<input type="hidden" name="book" value="`+bookID+`"><input type="hidden" name="renumber" value="1">`) ||
 		!strings.Contains(body, `href="`+again+`" data-dialog-cancel>Cancel</a>`) {
@@ -1307,7 +1307,7 @@ func TestTitlesAndEmoji(t *testing.T) {
 	}
 	if code := e.call("POST", "/api/v1/books/"+bookID+"/recipes", tok, map[string]any{"task_ids": ids}, &clash); code != 409 ||
 		len(clash.Renamed) != 1 || clash.Renamed[0].AsNew != water+" 2 2" || // its own number stays: "Week 2" isn't "Week 3" clash.Renamed[0].TaskID != second.Task.ID ||
-		!strings.HasPrefix(clash.Error, "The recipe book “🏡 Garden ✨”") {
+		!strings.HasPrefix(clash.Error, "The task list “🏡 Garden ✨”") {
 		t.Fatalf("API clash: %d %+v", code, clash)
 	}
 	var book struct{ Book api.BookJSON }
@@ -1324,5 +1324,121 @@ func TestTitlesAndEmoji(t *testing.T) {
 	}
 	if book.Book.Name != "🏡 Garden ✨" || book.Book.Description != "Outdoor jobs 🌻" {
 		t.Fatalf("API book: %+v", book.Book)
+	}
+}
+
+// TestOwnAdminStatus: an administrator can't remove their own
+// administrator status or disable themselves; another administrator can.
+func TestOwnAdminStatus(t *testing.T) {
+	e := newEnv(t)
+	admin := e.browser("admin")
+	me, _, err := e.st.UserByName("admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/admin/users/" + itoa(me.ID)
+	res, _ := admin.Get(e.srv.URL + path)
+	b, _ := io.ReadAll(res.Body)
+	if page := string(b); !strings.Contains(page, `<input type="hidden" name="admin" value="1">`) ||
+		!strings.Contains(page, "You can't remove your own administrator status") || strings.Contains(page, `name="disabled"`) {
+		t.Fatalf("own page:\n%s", page)
+	}
+	for _, form := range []url.Values{
+		{"display_name": {"Boss"}},                                    // Administrator unticked
+		{"display_name": {"Boss"}, "admin": {"1"}, "disabled": {"1"}}, // disabled
+	} {
+		res, err := admin.PostForm(e.srv.URL+path, form)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusBadRequest || !strings.Contains(string(b), "Another administrator can.") {
+			t.Fatalf("%v: %s\n%s", form, res.Status, b)
+		}
+	}
+	if u, _, _ := e.st.UserByName("admin"); !u.IsAdmin || u.Disabled || u.DisplayName == "Boss" {
+		t.Fatalf("admin changed: %+v", u)
+	}
+	// Other details still save.
+	if res, _ := admin.PostForm(e.srv.URL+path, url.Values{"display_name": {"Boss"}, "admin": {"1"}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("saving own name: %s", res.Status)
+	}
+	// Another administrator's page has the usual boxes, and can be changed.
+	ann, _, _ := e.st.UserByName("ann")
+	res, _ = admin.PostForm(e.srv.URL+"/admin/users/"+itoa(ann.ID), url.Values{"display_name": {"Ann"}, "admin": {"1"}})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("make ann an administrator: %s", res.Status)
+	}
+	res, _ = e.browser("ann").PostForm(e.srv.URL+path, url.Values{"display_name": {"Boss"}})
+	if u, _, _ := e.st.UserByName("admin"); res.StatusCode != http.StatusSeeOther || u.IsAdmin {
+		t.Fatalf("ann removing admin's status: %s, %+v", res.Status, u)
+	}
+}
+
+// TestTimeframeRemembered: the Tasks page's timeframe for upcoming tasks
+// sticks until another is chosen (All included).
+func TestTimeframeRemembered(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	get := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	on := func(page string) string { // the timeframe link that's on
+		i := strings.Index(page, `aria-current="true"`)
+		if i < 0 {
+			return "none"
+		}
+		rest := page[i:]
+		return strings.TrimSpace(rest[strings.Index(rest, ">")+1 : strings.Index(rest, "</a>")])
+	}
+	if got := on(get("/")); got != "All" {
+		t.Fatalf("at first: %s", got)
+	}
+	if got := on(get("/?when=week")); got != "Next 7 days" {
+		t.Fatalf("chosen: %s", got)
+	}
+	page := get("/")
+	if got := on(page); got != "Next 7 days" {
+		t.Fatalf("coming back: %s", got)
+	}
+	if !strings.Contains(page, `href="/?when=all"`) {
+		t.Fatalf("All link:\n%s", page)
+	}
+	if got := on(get("/?q=x")); got != "Next 7 days" {
+		t.Fatalf("searching keeps it: %s", got)
+	}
+	get("/?when=all")
+	if got := on(get("/")); got != "All" {
+		t.Fatalf("after choosing All: %s", got)
+	}
+}
+
+// TestListEditLink: a task list's page has an edit link by its name, to
+// its details, for those who can change it only.
+func TestListEditLink(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	res, err := ann.PostForm(e.srv.URL+"/books", url.Values{"name": {"Chores"}, "public": {"1"}})
+	if err != nil || res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create: %v %v", res, err)
+	}
+	path := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	if _, err := web.CreateUser(e.auth, store.NewUser{Username: "carl", Timezone: "America/Denver"}, pw); err != nil {
+		t.Fatal(err)
+	}
+	for who, want := range map[string]bool{"ann": true, "bob": true, "carl": false} {
+		res, _ := e.browser(who).Get(e.srv.URL + path)
+		b, _ := io.ReadAll(res.Body)
+		page := string(b)
+		link := strings.Contains(page, `<h1>Chores <a class="edit-link" href="#details" data-edit-details`)
+		if link != want || strings.Contains(page, `id="details"`) != want {
+			t.Errorf("%s: edit link %v, want %v", who, link, want)
+		}
 	}
 }

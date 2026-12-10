@@ -14,7 +14,7 @@
   </form>
   {{end}}
 </div>
-<p class="hint">What has happened in {{if $d.All}}every family{{else if $d.FamilyID}}this family{{else if $d.User}}this person's tasks, books and devices{{else}}your family{{end}}: tasks made, changed, done and deleted, the reminders sent, recipe books and devices. Other people's private tasks and devices aren't shown.</p>
+<p class="hint">What has happened in {{if $d.All}}every family{{else if $d.FamilyID}}this family{{else if $d.User}}this person's tasks, task lists and devices{{else}}your family{{end}}: tasks made, changed, done and deleted, the reminders sent, task lists and devices. Other people's private tasks and devices aren't shown.</p>
 <nav class="frames activity-types" aria-label="Kind of activity">
   {{range $d.Types}}<a class="frame" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
 </nav>

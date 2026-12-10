@@ -3,7 +3,7 @@
   <a class="task-main" href="/tasks/{{.T.ID}}">
     <span class="title">{{.T.Title}}</span>
     <span class="meta">{{describe .T}}{{if .T.FamilyID}} · <span class="badge">{{if .T.AssigneeName}}{{.T.AssigneeName}}{{else}}Family{{end}}</span>{{end}}{{with .Books}}
-      · <span class="in-books" title="In recipe book{{if gt (len .) 1}}s{{end}}: {{bookNames .}}">{{template "bookIcon"}} {{bookNames .}}</span>{{end}}</span>
+      · <span class="in-books" title="In task list{{if gt (len .) 1}}s{{end}}: {{bookNames .}}">{{template "bookIcon"}} {{bookNames .}}</span>{{end}}</span>
   </a>
   <span class="when">
     {{$s := status .T .Now}}
@@ -42,10 +42,10 @@
   <div class="row wrap filters">
     <select name="status" aria-label="Status">{{range .Data.Opts.Statuses}}<option value="{{.Key}}"{{if eq .Key $f.Status}} selected{{end}}>{{.Label}}</option>{{end}}</select>
     <select name="repeat" aria-label="Schedule">{{range .Data.Opts.Repeats}}<option value="{{.Key}}"{{if eq .Key $f.Repeat}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-    {{if .Data.Books}}<select name="book" aria-label="Recipe book">
-      <option value="">Any recipe book</option>
+    {{if .Data.Books}}<select name="book" aria-label="Task list">
+      <option value="">Any task list</option>
       {{range .Data.Books}}<option value="{{.ID}}"{{if eq .ID $f.Book}} selected{{end}}>In {{.Name}}</option>{{end}}
-      <option value="-1"{{if eq $f.Book -1}} selected{{end}}>In no recipe book</option>
+      <option value="-1"{{if eq $f.Book -1}} selected{{end}}>In no task list</option>
     </select>{{end}}
     {{if .Data.InFamily}}<select name="who" aria-label="Whose">{{range .Data.Opts.Whos}}<option value="{{.Key}}"{{if eq .Key $f.Who}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
     <label class="inline sort">Sort by <select name="sort">{{range .Data.Opts.Sorts}}<option value="{{.Key}}"{{if eq .Key $f.Sort}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
@@ -61,7 +61,7 @@
 {{if and .Data.Any .Data.Books}}
 <div class="drop-books" data-drop-books hidden>
   <div class="drop-list" data-live="dropbooks">
-    <span class="hint">Drag a task onto a recipe book to add it:</span>
+    <span class="hint">Drag a task onto a task list to add it:</span>
     {{range .Data.Books}}<span class="drop-book" data-book="{{.ID}}" data-name="{{.Name}}">{{template "bookIcon"}} {{.Name}}</span>{{end}}
   </div>
   <span class="drop-status" data-drop-status aria-live="polite"></span>

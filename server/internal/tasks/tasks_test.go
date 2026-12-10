@@ -782,7 +782,7 @@ func TestEmoji(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "🏡 GARDEN ✨"}); !isInvalid(err, "already have a recipe book called “🏡 GARDEN ✨”") {
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "🏡 GARDEN ✨"}); !isInvalid(err, "already have a task list called “🏡 GARDEN ✨”") {
 		t.Errorf("family duplicate with emoji: %v", err)
 	}
 	if err := f.svc.AddTask(f.ann, book, id); err != nil {

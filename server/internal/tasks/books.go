@@ -21,7 +21,7 @@ import (
 )
 
 // ErrBookForbidden: the user may see the book but not change it.
-var ErrBookForbidden = errors.New("you can't change that recipe book")
+var ErrBookForbidden = errors.New("you can't change that task list")
 
 // ---- access ----
 
@@ -142,9 +142,9 @@ func checkBook(in BookInput) (BookInput, error) {
 func bookError(err error, name string) error {
 	switch {
 	case errors.Is(err, store.ErrBookNameTaken):
-		return invalid("you or your family already have a recipe book called %s", quote(name))
+		return invalid("you or your family already have a task list called %s", quote(name))
 	case errors.Is(err, store.ErrBookFull):
-		return invalid("a recipe book can hold at most %d tasks", config.BookRecipesMax)
+		return invalid("a task list can hold at most %d tasks", config.BookRecipesMax)
 	}
 	return err
 }
@@ -171,7 +171,7 @@ func (s *Service) CreateBookFor(u store.User, ownerID int64, in BookInput) (int6
 	}
 	b := store.Book{ID: id, OwnerID: owner.ID, FamilyID: owner.FamilyID, Name: in.Name}
 	s.logBook(u, b, "created", "")
-	s.tellBook(u, b, "created the recipe book "+quote(in.Name))
+	s.tellBook(u, b, "created the task list "+quote(in.Name))
 	return id, nil
 }
 
@@ -199,7 +199,7 @@ func (s *Service) UpdateBook(u store.User, id int64, in BookInput) error {
 		detail = "was " + quote(old)
 	}
 	s.logBook(u, b, "edited", detail)
-	s.tellBook(u, b, "edited the recipe book "+quote(old))
+	s.tellBook(u, b, "edited the task list "+quote(old))
 	return nil
 }
 
@@ -216,7 +216,7 @@ func (s *Service) DeleteBook(u store.User, id int64) error {
 		return err
 	}
 	s.logBook(u, b, "deleted", "")
-	s.TellOwner(u, b.OwnerID, b.FamilyID, "deleted the recipe book "+quote(b.Name), "/books")
+	s.TellOwner(u, b.OwnerID, b.FamilyID, "deleted the task list "+quote(b.Name), "/books")
 	return nil
 }
 
@@ -253,13 +253,13 @@ type TitlesTakenError struct {
 func (e *TitlesTakenError) Error() string {
 	if len(e.Renamed) == 1 {
 		r := e.Renamed[0]
-		return fmt.Sprintf("the recipe book %s already has a task called %s. Add this one as %s?", quote(e.Book), quote(r.Title), quote(r.AsNew))
+		return fmt.Sprintf("the task list %s already has a task called %s. Add this one as %s?", quote(e.Book), quote(r.Title), quote(r.AsNew))
 	}
 	var was, as []string
 	for _, r := range e.Renamed {
 		was, as = append(was, quote(r.Title)), append(as, quote(r.AsNew))
 	}
-	return fmt.Sprintf("the recipe book %s already has tasks called %s. Add these as %s?", quote(e.Book),
+	return fmt.Sprintf("the task list %s already has tasks called %s. Add these as %s?", quote(e.Book),
 		strings.Join(was, ", "), strings.Join(as, ", "))
 }
 
@@ -298,7 +298,7 @@ func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64, renumber
 			return 0, err
 		}
 		if linked[t.ID] {
-			return 0, invalid("%s is already in the recipe book %s", quote(t.Title), quote(b.Name))
+			return 0, invalid("%s is already in the task list %s", quote(t.Title), quote(b.Name))
 		}
 		linked[t.ID] = true
 		r := recipeFrom(t, b.ID)
@@ -316,12 +316,12 @@ func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64, renumber
 	for i, r := range copies {
 		if _, err := s.Store.AddRecipe(r, s.now()); err != nil {
 			if errors.Is(err, store.ErrRecipeExists) { // added meanwhile
-				return i, invalid("the recipe book %s already has a task called %s", quote(b.Name), quote(r.Title))
+				return i, invalid("the task list %s already has a task called %s", quote(b.Name), quote(r.Title))
 			}
 			return i, bookError(err, b.Name)
 		}
 		s.logBook(u, b, "added", r.Title)
-		s.tellBook(u, b, "added "+quote(r.Title)+" to the recipe book "+quote(b.Name))
+		s.tellBook(u, b, "added "+quote(r.Title)+" to the task list "+quote(b.Name))
 	}
 	return len(copies), nil
 }
@@ -358,7 +358,7 @@ func (s *Service) RemoveRecipe(u store.User, bookID, recipeID int64) error {
 		return err
 	}
 	s.logBook(u, b, "removed", r.Title)
-	s.tellBook(u, b, "took "+quote(r.Title)+" out of the recipe book "+quote(b.Name))
+	s.tellBook(u, b, "took "+quote(r.Title)+" out of the task list "+quote(b.Name))
 	return nil
 }
 
@@ -396,7 +396,7 @@ func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool) err
 	changed, err := s.setRecipeOn(u, b, r, on)
 	if err == nil && changed {
 		s.logBook(u, b, onWords(on), r.Title)
-		s.tellBook(u, b, onWords(on)+" "+quote(r.Title)+" in the recipe book "+quote(b.Name))
+		s.tellBook(u, b, onWords(on)+" "+quote(r.Title)+" in the task list "+quote(b.Name))
 	}
 	return err
 }
@@ -452,7 +452,7 @@ func (s *Service) SetBookOn(u store.User, bookID int64, on bool) (int, error) {
 	defer func() {
 		if n > 0 {
 			s.logBook(u, b, onWords(on), fmt.Sprintf("%d task(s)", n))
-			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the recipe book %s", onWords(on), n, quote(b.Name)))
+			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the task list %s", onWords(on), n, quote(b.Name)))
 		}
 	}()
 	for _, r := range recipes {
@@ -563,17 +563,17 @@ func (s *Service) ExportBook(u store.User, id int64) (BookFile, error) {
 // family already use, and a book with the same title twice.
 func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	if f.Format != BookFileFormat {
-		return 0, invalid("that isn't a Timewheel recipe book")
+		return 0, invalid("that isn't a Timewheel task list")
 	}
 	if f.Version != 1 {
-		return 0, invalid("that recipe book is from a newer Timewheel (format version %d)", f.Version)
+		return 0, invalid("that task list is from a newer Timewheel (format version %d)", f.Version)
 	}
 	in, err := checkBook(BookInput{Name: f.Name, Description: f.Description})
 	if err != nil {
 		return 0, err
 	}
 	if len(f.Recipes) > config.BookRecipesMax {
-		return 0, invalid("a recipe book can hold at most %d tasks", config.BookRecipesMax)
+		return 0, invalid("a task list can hold at most %d tasks", config.BookRecipesMax)
 	}
 	seen := map[string]bool{}
 	var recipes []store.Recipe
@@ -593,7 +593,7 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 		}
 		key := titleKey(t.Title)
 		if seen[key] {
-			return 0, invalid("the book has %s more than once", quote(t.Title))
+			return 0, invalid("the task list has %s more than once", quote(t.Title))
 		}
 		seen[key] = true
 		r := recipeFrom(t, 0)
@@ -607,7 +607,7 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	book := store.Book{OwnerID: u.ID, FamilyID: u.FamilyID, Name: in.Name, Description: in.Description}
 	id, err := s.Store.ImportBook(book, recipes, tasks, u.ID, s.now())
 	if errors.Is(err, store.ErrRecipeExists) { // can't happen: the map holds titleKeys
-		return 0, invalid("the book has a task more than once")
+		return 0, invalid("the task list has a task more than once")
 	}
 	if err != nil {
 		return 0, bookError(err, in.Name)

@@ -55,7 +55,7 @@ comes round.
   lists them. **Turn off** stops a device using the account and getting
   notifications until it is turned back on; **Remove** signs it out.
 - **Administrators** can open, make, change and delete anyone's tasks and
-  recipe books, and manage their devices, from that user's page. The user
+  task lists, and manage their devices, from that user's page. The user
   is notified of each such change. Changes made by family members aren't
   reported.
 
@@ -63,11 +63,12 @@ comes round.
 
 Due tasks come first, then upcoming ones, then paused and finished ones.
 Search by name or notes and pick a timeframe for the upcoming ones. **Hide
-paused tasks** leaves paused tasks out and says how many it hid; the browser
-remembers the choice.
+paused tasks** leaves paused tasks out and says how many it hid. The browser
+(or, in the app, the phone) remembers the timeframe and the hide-paused
+choice until you change them.
 
 To find a particular task, narrow the list by status (due now, upcoming,
-paused, finished), schedule (once, daily, weekly...), recipe book (or in
+paused, finished), schedule (once, daily, weekly...), task list (or in
 none), and, in a family, whose it is (created by me, private, shared,
 assigned to me). **Sort by** orders each part by next due (the default),
 name (numbers in order: "Plant bed 2" before "Plant bed 10"), newest, or
@@ -75,50 +76,51 @@ recently changed. The filters live in the page's address, so a filtered list
 can be bookmarked. In the app they're under **Filter and sort**.
 
 No two tasks you can see share a title, so you can tell them apart. Titles,
-notes, and book names and descriptions keep the case you type, but every
+notes, and task list names and descriptions keep the case you type, but every
 comparison (duplicates, search, sorting) ignores case, in any language:
 "École" matches "école", and "Straße" matches "STRASSE". The task form warns as you type a title already in use, and Create
-or Save stays off until you change it. Titles, notes and book names may hold
-emoji. Importing a book whose recipe titles you already use numbers the new
+or Save stays off until you change it. Titles, notes and list names may hold
+emoji. Importing a task list whose titles you already use numbers the new
 tasks ("Mow lawn 2").
 
-## Recipe books
+## Task lists
 
-A recipe book is a named set of tasks. Anyone can make one (**Recipe
-books**), and add copies of their tasks to it, each title once. When a book
+A task list is a named set of tasks. (Older versions called them recipe
+books; the code, URLs and API still say "book".) Anyone can make one (**Task
+lists**), and add copies of their tasks to it, each title once. When a list
 already holds a task's title for a different task (say, a family member's
 private task of that name, or one since deleted), adding it asks first, then
 adds the copy numbered: "Mow lawn 2", "Mow lawn 3"... The task keeps its own
-name; only the book's copy is numbered.
+name; only the list's copy is numbered.
 
-- A book belongs to its owner and their family, who can both change it. Book
+- A list belongs to its owner and their family, who can both change it. List
   names are unique within a family.
-- A **public** book can be found by everyone. Search is by part of the name,
-  and each book opens like a tree to show its tasks.
-- **Export** downloads a book as a `.timewheel.json` file. **Import** takes
-  such a file, or someone else's public book, and makes your own copy with a
-  task for every recipe, all **paused**. Turn the book on all at once or one
-  recipe at a time. A book whose name you already use can't be imported.
-- A recipe keeps a link to its task, so turning it on resumes that task, or
-  makes a new one if the task was deleted.
-- A task can be in any number of books, each with its own copy. Taking it
-  out of one leaves the others alone, but the books share the one task:
-  pausing it from one book pauses it everywhere.
+- A **public** list can be found by everyone. Search is by part of the name,
+  and each list opens like a tree to show its tasks.
+- **Export** downloads a list as a `.timewheel.json` file. **Import** takes
+  such a file, or someone else's public list, and makes your own copy with a
+  task for every entry, all **paused**. Turn the list on all at once or one
+  task at a time. A list whose name you already use can't be imported.
+- Each entry keeps a link to its task, so turning it on resumes that task,
+  or makes a new one if the task was deleted.
+- A task can be in any number of lists, each with its own copy. Taking it
+  out of one leaves the others alone, but the lists share the one task:
+  pausing it from one list pauses it everywhere.
 - Ways to add tasks:
-  - On the Tasks page, drag a task onto one of the books in the strip above
-    the list. The strip appears only with a mouse, since drag and drop
+  - On the Tasks page, drag a task onto one of the lists in the strip above
+    the tasks. The strip appears only with a mouse, since drag and drop
     doesn't work on touch screens.
-  - On a book's page, tick any number of tasks and add them together.
-  - On a task's page, pick a book it isn't in yet.
-- Tasks in books show a book mark with the books' names, on the Tasks list
-  and in the app. A task's page lists its books, and the × beside each one
-  takes it out.
+  - On a list's page, tick any number of tasks and add them together.
+  - On a task's page, pick a list it isn't in yet.
+- Tasks in lists show a book mark with the lists' names, on the Tasks page
+  and in the app. A task's page lists its task lists, and the × beside each
+  one takes it out.
 
 ## Activity
 
-The **Activity** page shows what has happened in your family: tasks created, edited, done, put off until tomorrow, skipped, missed, paused and deleted; every reminder sent, with who got it and how; recipe-book changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or book they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
+The **Activity** page shows what has happened in your family: tasks created, edited, done, put off until tomorrow, skipped, missed, paused and deleted; every reminder sent, with who got it and how; task list changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or task list they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
 
-Open web pages keep themselves up to date. When something someone may see is logged (a task done, a reminder sent, a book changed, a device added), the server tells their open pages over a Server-Sent Events stream (`GET /events`). Each page fetches itself and swaps in the parts that changed. It leaves alone anything being typed in, and only tabs on screen keep a stream open. These refreshes don't count as activity, so a tab left open still signs out after the idle timeout.
+Open web pages keep themselves up to date. When something someone may see is logged (a task done, a reminder sent, a task list changed, a device added), the server tells their open pages over a Server-Sent Events stream (`GET /events`). Each page fetches itself and swaps in the parts that changed. It leaves alone anything being typed in, and only tabs on screen keep a stream open. These refreshes don't count as activity, so a tab left open still signs out after the idle timeout.
 
 Each family keeps whichever is larger: its last year of entries or its newest 1000. Change this with `TIMEWHEEL_ACTIVITY_RETENTION` and `TIMEWHEEL_ACTIVITY_KEEP_PER_FAMILY`.
 

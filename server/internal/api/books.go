@@ -66,7 +66,7 @@ func (a *API) bookJSON(u store.User, b store.Book) (BookJSON, error) {
 func (a *API) bookError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "no such recipe book, recipe or task")
+		writeError(w, http.StatusNotFound, "no such task list or task")
 	case errors.Is(err, tasks.ErrBookForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
 	default:
@@ -259,7 +259,7 @@ func (a *API) importBook(w http.ResponseWriter, r *http.Request) {
 func (a *API) importFile(w http.ResponseWriter, r *http.Request) {
 	var f tasks.BookFile
 	if err := json.NewDecoder(io.LimitReader(r.Body, config.BookFileMaxBytes)).Decode(&f); err != nil {
-		writeError(w, http.StatusBadRequest, "that isn't a Timewheel recipe book")
+		writeError(w, http.StatusBadRequest, "that isn't a Timewheel task list")
 		return
 	}
 	u := from(r).User
@@ -282,7 +282,7 @@ func (a *API) exportBook(w http.ResponseWriter, r *http.Request) {
 		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')
 	}), "-")), "-")
 	if name == "" {
-		name = "recipe-book"
+		name = "task-list"
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.timewheel.json"`)
 	writeJSON(w, http.StatusOK, f)

@@ -15,7 +15,7 @@ import (
 )
 
 // ErrBookFull is returned when a book already holds config.BookRecipesMax recipes.
-var ErrBookFull = errors.New("that recipe book is full")
+var ErrBookFull = errors.New("that task list is full")
 
 // Book is a recipe book. It belongs to its owner and, when they are in
 // one, their family; Public lets everyone else find and import it.

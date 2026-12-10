@@ -15,6 +15,7 @@
 //  - on the Tasks page, a task can be dragged onto a recipe book
 //  - a page's confirm dialog shows as a modal
 //  - the task form warns of a title already in use, and won't save it
+//  - the edit link by a task list's name jumps to its details
 (function () {
   "use strict";
 
@@ -429,6 +430,16 @@
     check();
   }
 
+  // ---- edit link by a task list's name ----
+  // It jumps to the list's details (a plain link without this); this also
+  // puts the cursor in the name box.
+  document.querySelectorAll("[data-edit-details]").forEach(function (link) {
+    link.addEventListener("click", function () {
+      const box = document.querySelector("#details input[name=name]");
+      if (box) window.setTimeout(function () { box.focus({ preventScroll: true }); }, 0);
+    });
+  });
+
   // ---- hide paused tasks ----
   // The box applies at once: it remembers the choice (the cookie the
   // server reads) and refreshes the list, or loads the page without live
@@ -456,7 +467,7 @@
   // ---- dragging tasks onto recipe books ----
   // The Tasks page's book strip shows only where the main pointer isn't a
   // finger (drag and drop doesn't work on touch screens); elsewhere the task's page has
-  // an "Add to a recipe book" list.
+  // an "Add to a task list" list.
   const strip = document.querySelector("[data-drop-books]");
   if (strip && window.fetch && window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
     strip.hidden = false;

@@ -127,3 +127,21 @@ export async function loadNewTaskPrefs(username: string): Promise<NewTaskPrefs |
 export async function saveNewTaskPrefs(username: string, prefs: NewTaskPrefs): Promise<void> {
   await set(prefsKey(username), JSON.stringify(prefs));
 }
+
+// ---- the task list's timeframe ----
+
+// The Tasks screen's timeframe for upcoming tasks ('' for all), as last
+// chosen, per person on this phone.
+const frameKey = (username: string) => `tw.timeframe.${username.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+
+export async function loadTimeframe(username: string): Promise<string> {
+  try {
+    return (await get(frameKey(username))) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export async function saveTimeframe(username: string, frame: string): Promise<void> {
+  await set(frameKey(username), frame);
+}
