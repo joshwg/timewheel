@@ -382,51 +382,34 @@ func (s *Server) deleteFamily(w http.ResponseWriter, r *http.Request) {
 
 // ---- a user's devices ----
 
-// adminDevice runs a change to the {did} device of the {id} user and
-// tells them; what describes it given the device's name in quotes
-// ("turned off your device %s").
-func (s *Server) adminDevice(w http.ResponseWriter, r *http.Request, msg, what string, fn func(userID, deviceID int64) error) {
+// adminDevice runs a change to the {did} device of the {id} user.
+func (s *Server) adminDevice(w http.ResponseWriter, r *http.Request, msg string, fn func(admin store.User, userID, deviceID int64) error) {
 	u, ok := s.loadUser(w, r)
 	if !ok {
 		return
 	}
 	did, _ := strconv.ParseInt(r.PathValue("did"), 10, 64)
-	devices, err := s.cfg.Store.UserDevices(u.ID)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	name := ""
-	for _, d := range devices {
-		if d.ID == did {
-			name = d.Name
-		}
-	}
-	if name == "" {
+	if err := fn(currentUser(r), u.ID, did); errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
-	}
-	if err := fn(u.ID, did); err != nil {
+	} else if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	s.cfg.Tasks.TellOwner(currentUser(r), u.ID, u.FamilyID, fmt.Sprintf(what, "“"+name+"”"), "/account")
 	redirect(w, r, fmt.Sprintf("/admin/users/%d", u.ID), msg)
 }
 
 func (s *Server) adminDeviceOn(w http.ResponseWriter, r *http.Request) {
 	on := r.PostFormValue("on") == "1"
-	msg, what := "deviceoff", "turned off your device %s"
+	msg := "deviceoff"
 	if on {
-		msg, what = "deviceon", "turned your device %s back on"
+		msg = "deviceon"
 	}
-	s.adminDevice(w, r, msg, what, func(userID, deviceID int64) error {
-		return s.cfg.Store.SetDeviceDisabled(deviceID, userID, !on)
+	s.adminDevice(w, r, msg, func(admin store.User, userID, deviceID int64) error {
+		return s.cfg.Tasks.SetDeviceOn(admin, userID, deviceID, on)
 	})
 }
 
 func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
-	s.adminDevice(w, r, "device", "removed your device %s", func(userID, deviceID int64) error {
-		return s.cfg.Store.DeleteDevice(deviceID, userID)
-	})
+	s.adminDevice(w, r, "device", s.cfg.Tasks.RemoveDevice)
 }

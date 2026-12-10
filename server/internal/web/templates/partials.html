@@ -21,3 +21,15 @@
 </table></div>
 {{else}}<p class="hint">No phones or tablets yet. Install the Timewheel app and log in: each device appears here by itself and gets notifications.</p>{{end}}
 {{end}}
+
+{{/* activity lists activity log entries; .Rows, with times in .TZ. */}}
+{{define "activity"}}
+<ol class="activity">
+{{range .Rows}}
+  <li>
+    <time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z"}}">{{when (ptr .At) $.TZ}}</time>
+    <span class="act-text"><strong>{{.Who}}</strong> {{if .Link}}<a href="{{.Link}}">{{.What}}</a>{{else}}{{.What}}{{end}}{{with .Detail}}<br><small class="hint">{{.}}</small>{{end}}</span>
+  </li>
+{{end}}
+</ol>
+{{end}}

@@ -14,6 +14,9 @@ export const PIN_MAX_ATTEMPTS = 5;
 // How often the open task list refreshes itself.
 export const REFRESH_EVERY_MS = 60_000;
 
+// How many of today's activity entries the task list shows (as the website).
+export const TODAY_SHOWN = 15;
+
 // The Android notification channel and the category with the Done button;
 // the server sends pushes with these ids (server/internal/notify/push.go).
 export const NOTIFICATION_CHANNEL = 'reminders';

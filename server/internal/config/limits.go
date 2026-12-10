@@ -109,12 +109,33 @@ const (
 
 	// TaskHistoryShown is how many events a task's page shows.
 	TaskHistoryShown = 50
+
+	// TaskSearchShown is how many tasks a search shows at first. Showing
+	// every match takes a search of at least TaskSearchAllMinChars
+	// characters, so a letter or two can't list everything.
+	TaskSearchShown       = 10
+	TaskSearchAllMinChars = 3
 )
 
 var (
 	// TaskEventRetention is how long task history is kept.
 	// TIMEWHEEL_TASK_EVENT_RETENTION.
 	TaskEventRetention = 3 * 365 * 24 * time.Hour
+
+	// ActivityRetention and ActivityKeepPerFamily bound the activity log.
+	// A family keeps whichever is more: its entries from the last
+	// ActivityRetention, or its newest ActivityKeepPerFamily (someone
+	// without a family counts as their own). An entry goes only when it is
+	// both. TIMEWHEEL_ACTIVITY_RETENTION, TIMEWHEEL_ACTIVITY_KEEP_PER_FAMILY.
+	ActivityRetention     = 365 * 24 * time.Hour
+	ActivityKeepPerFamily = 1000
+)
+
+const (
+	// ActivityShown is how many activity log entries one page shows;
+	// ActivityTodayShown how many of today's the Tasks page shows.
+	ActivityShown      = 100
+	ActivityTodayShown = 15
 )
 
 // ---- recipe books ----

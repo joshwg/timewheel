@@ -1,0 +1,25 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="page-head">
+  <h1>Activity{{with $d.User}} <small class="hint">by or about {{.Name}}</small>{{end}}</h1>
+  {{if $d.IsAdmin}}
+  <form method="get" action="/activity" class="row">
+    {{with $d.Type}}<input type="hidden" name="type" value="{{.}}">{{end}}
+    <select name="family" aria-label="Whose activity">
+      <option value="">My family</option>
+      <option value="all"{{if $d.All}} selected{{end}}>Every family</option>
+      {{range $d.Families}}<option value="{{.ID}}"{{if eq .ID $d.FamilyID}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+    <button class="ghost small">Show</button>
+  </form>
+  {{end}}
+</div>
+<p class="hint">What has happened in {{if $d.All}}every family{{else if $d.FamilyID}}this family{{else if $d.User}}this person's tasks, books and devices{{else}}your family{{end}}: tasks made, changed, done and deleted, the reminders sent, recipe books and devices. Other people's private tasks and devices aren't shown.</p>
+<nav class="frames activity-types" aria-label="Kind of activity">
+  {{range $d.Types}}<a class="frame" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+</nav>
+{{if $d.Rows}}
+{{template "activity" (activityIn $d.Rows .User.Timezone)}}
+{{with $d.OlderURL}}<p><a class="button ghost" href="{{.}}">Older</a></p>{{end}}
+{{else}}<p class="hint">Nothing yet.</p>{{end}}
+{{end}}

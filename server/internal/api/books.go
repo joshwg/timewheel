@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"timewheel/internal/config"
 	"timewheel/internal/store"
@@ -258,4 +259,44 @@ func (a *API) exportBook(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`.timewheel.json"`)
 	writeJSON(w, http.StatusOK, f)
+}
+
+// ActivityJSON is one activity log entry, in words. TaskID or BookID is
+// set when the entry is about a task or book that still exists.
+type ActivityJSON struct {
+	ID     int64     `json:"id"`
+	At     time.Time `json:"at"`
+	Who    string    `json:"who"`
+	What   string    `json:"what"`
+	Detail string    `json:"detail"`
+	TaskID *int64    `json:"task_id"`
+	BookID *int64    `json:"book_id"`
+}
+
+// activity lists the caller's family log: ?type= (tasks.ActivityTypes),
+// ?before= an id for older entries, ?today=1 for today's only.
+func (a *API) activity(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query()
+	before, _ := strconv.ParseInt(in.Get("before"), 10, 64)
+	list, more, err := a.Tasks.Activity(from(r).User, tasks.ActivityQuery{Type: in.Get("type"), Before: before,
+		Today: in.Get("today") == "1"})
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
+	out := make([]ActivityJSON, 0, len(list))
+	for _, e := range list {
+		l := tasks.DescribeActivity(e)
+		j := ActivityJSON{ID: e.ID, At: e.At, Who: l.Who, What: l.What, Detail: l.Detail}
+		if e.Exists {
+			id := e.SubjectID
+			if e.SubjectType == store.SubjectTask {
+				j.TaskID = &id
+			} else if e.SubjectType == store.SubjectBook {
+				j.BookID = &id
+			}
+		}
+		out = append(out, j)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": out, "more": more})
 }

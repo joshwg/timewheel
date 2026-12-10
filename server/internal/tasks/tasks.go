@@ -340,7 +340,7 @@ func (s *Service) Delete(u store.User, id int64) error {
 	if !CanDelete(u, t) {
 		return ErrForbidden
 	}
-	if err := s.Store.DeleteTask(id); err != nil {
+	if err := s.Store.DeleteTask(id, u.ID, s.now()); err != nil {
 		return err
 	}
 	s.TellOwner(u, t.OwnerID, t.FamilyID, "deleted the task "+quote(t.Title), "/")
@@ -635,6 +635,31 @@ func Status(t store.Task, now time.Time) string {
 func Matches(t store.Task, q string) bool {
 	q = strings.TrimSpace(q)
 	return q == "" || strings.Contains(strings.ToLower(t.Title), strings.ToLower(q))
+}
+
+// Search narrows list (in display order) to the tasks whose title contains
+// q and, for upcoming ones, that come due in the timeframe (see Within).
+// A search ("" q shows everything) shows at most config.TaskSearchShown
+// of them unless all is set and q has at least
+// config.TaskSearchAllMinChars characters. It returns those shown and how
+// many matched in all.
+func Search(list []store.Task, q string, all bool, frame, tz string, now time.Time) ([]store.Task, int) {
+	var found []store.Task
+	for _, t := range list {
+		if Matches(t, q) && (Status(t, now) != "upcoming" || Within(t, frame, tz, now)) {
+			found = append(found, t)
+		}
+	}
+	total := len(found)
+	if strings.TrimSpace(q) != "" && !(all && CanSearchAll(q)) && total > config.TaskSearchShown {
+		found = found[:config.TaskSearchShown]
+	}
+	return found, total
+}
+
+// CanSearchAll reports whether q is long enough to show every match.
+func CanSearchAll(q string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(q)) >= config.TaskSearchAllMinChars
 }
 
 // Timeframes are the ranges the upcoming list can be narrowed to.

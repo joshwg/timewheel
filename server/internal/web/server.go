@@ -61,7 +61,7 @@ type Server struct {
 }
 
 // pageNames are the templates rendered inside layout.html.
-var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health", "books", "book"}
+var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health", "books", "book", "activity"}
 
 // New builds the website's routes and templates.
 func New(cfg Config) (*Server, error) {
@@ -117,6 +117,8 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /books/{id}/recipes", s.user(s.addRecipe))
 	m.HandleFunc("POST /books/{id}/recipes/{rid}/delete", s.user(s.removeRecipe))
 	m.HandleFunc("POST /books/{id}/recipes/{rid}/on", s.user(s.recipeOn))
+
+	m.HandleFunc("GET /activity", s.user(s.activityPage))
 
 	m.HandleFunc("GET /account", s.user(s.accountPage))
 	m.HandleFunc("POST /account/profile", s.user(s.saveProfile))
@@ -515,6 +517,8 @@ var funcs = template.FuncMap{
 	"timeOfDay": schedule.FormatTimeOfDay,
 	// row bundles a task with the time for the home page's row template.
 	"row": func(t store.Task, now time.Time) rowData { return rowData{T: t, Now: now} },
+	// activityIn bundles activity rows with the zone to show their times in.
+	"activityIn": func(rows []activityRow, tz string) activityView { return activityView{Rows: rows, TZ: tz} },
 	// devicesAt bundles devices with where their forms post, for the devices template.
 	"devicesAt": func(ds []store.Device, base string) devicesView { return devicesView{Devices: ds, Base: base} },
 	"ptr":       func(t time.Time) *time.Time { return &t },
@@ -525,6 +529,12 @@ var funcs = template.FuncMap{
 		}
 		return strings.ToUpper(s[:1]) + s[1:]
 	},
+}
+
+// activityView is what the activity template gets.
+type activityView struct {
+	Rows []activityRow
+	TZ   string
 }
 
 // devicesView is what the devices template gets.

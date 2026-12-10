@@ -7,6 +7,7 @@
 //  - every password field gets a show/hide eye
 //  - forms with data-track-changes enable Save only once something
 //    changed, and warn before leaving the page with unsaved changes
+//  - forms with data-live-search search as you type
 (function () {
   "use strict";
 
@@ -130,6 +131,60 @@
       e.returnValue = ""; // older browsers need this to show the warning
     });
   }
+
+  // ---- live search ----
+  // A form with data-live-search searches a moment after typing stops: it
+  // fetches the page the form would load and swaps in that page's
+  // [data-live-results] part, keeping the address bar in step. Anything
+  // unexpected (signed out, an error) falls back to loading the page.
+  document.querySelectorAll("form[data-live-search]").forEach(function (search) {
+    const input = search.querySelector("input[type=search]");
+    const results = document.querySelector("[data-live-results]");
+    const clear = search.querySelector("[data-clear]");
+    if (!input || !results || !window.fetch || !window.DOMParser) return;
+    let timer = null;
+    let seq = 0;
+    let last = input.value.trim();
+    const run = function () {
+      const q = input.value.trim();
+      if (q === last) return;
+      last = q;
+      const params = new URLSearchParams(new FormData(search));
+      if (q === "") params.delete("q");
+      const query = params.toString();
+      const url = search.getAttribute("action") + (query ? "?" + query : "");
+      const mine = ++seq;
+      fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.text();
+        })
+        .then(function (html) {
+          if (mine !== seq) return; // a newer search has started
+          const fresh = new DOMParser().parseFromString(html, "text/html").querySelector("[data-live-results]");
+          if (!fresh) {
+            window.location.href = url;
+            return;
+          }
+          results.innerHTML = fresh.innerHTML;
+          history.replaceState(null, "", url);
+          if (clear) clear.hidden = q === "";
+        })
+        .catch(function () {
+          if (mine === seq) window.location.href = url;
+        });
+    };
+    input.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(run, 350);
+    });
+    search.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearTimeout(timer);
+      last = null; // search even if the text hasn't changed
+      run();
+    });
+  });
 
   // ---- login cooldown ----
   const box = document.getElementById("cooldown");

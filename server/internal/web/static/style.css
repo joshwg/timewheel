@@ -212,3 +212,13 @@ tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 .frame:hover { background: var(--accent-tint); }
 .frame[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 @media (prefers-color-scheme: dark) { .frame[aria-current="true"] { color: #111618; } }
+
+/* ---- activity log ---- */
+.activity { list-style: none; margin: 0 0 16px; padding: 0; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: var(--shadow); }
+.activity li { display: grid; grid-template-columns: 11.5em 1fr; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.activity li:last-child { border-bottom: 0; }
+.activity time { color: var(--muted); font-size: 0.88rem; white-space: nowrap; }
+.activity-types { margin: 0 0 14px; }
+.today { margin-top: 28px; }
+@media (max-width: 640px) { .activity li { grid-template-columns: 1fr; gap: 2px; } }

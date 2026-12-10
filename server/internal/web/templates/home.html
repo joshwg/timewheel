@@ -28,12 +28,21 @@
 </div>
 {{$now := .Now}}
 {{if .Data.Any}}
-<form method="get" action="/" class="row search" role="search">
-  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Task name contains…" aria-label="Search tasks by name">
+<form method="get" action="/" class="row search" role="search" data-live-search>
+  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Task name contains…" aria-label="Search tasks by name" autocomplete="off">
   {{with .Data.When}}<input type="hidden" name="when" value="{{.}}">{{end}}
   <button class="ghost">Search</button>
-  {{if .Data.Q}}<a href="/{{with .Data.When}}?when={{.}}{{end}}">Clear</a>{{end}}
+  <a href="/{{with .Data.When}}?when={{.}}{{end}}" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
 </form>
+{{end}}
+<div data-live-results aria-live="polite">
+{{if .Data.Q}}
+<p class="hint search-count">
+  {{if eq .Data.Total 0}}No task has “{{.Data.Q}}” in its name.
+  {{else if lt .Data.Shown .Data.Total}}Showing {{.Data.Shown}} of {{.Data.Total}} matches.
+    {{with .Data.AllURL}}<a href="{{.}}">Show all {{$.Data.Total}}</a>{{else}}Type at least {{.Data.MinChars}} characters to see them all.{{end}}
+  {{else}}{{.Data.Total}} match{{if ne .Data.Total 1}}es{{end}}.{{end}}
+</p>
 {{end}}
 {{if .Data.Due}}
 <section>
@@ -50,6 +59,7 @@
   </div>
   {{if .Data.Upcoming}}
   <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now)}}{{end}}</ul>
+  {{else if lt .Data.Shown .Data.Total}}<p class="hint">More matches than shown; see above.</p>
   {{else if .Data.Q}}<p class="hint">No upcoming task has “{{.Data.Q}}” in its name{{if .Data.When}} in this timeframe{{end}}.</p>
   {{else if .Data.When}}<p class="hint">Nothing coming up in this timeframe.</p>
   {{else}}<p class="hint">Nothing scheduled. <a href="/tasks/new">Create a task</a> to get reminders.</p>{{end}}
@@ -60,4 +70,12 @@
   <ul class="tasks">{{range .Data.Inactive}}{{template "row" (row . $now)}}{{end}}</ul>
 </section>
 {{end}}
+</div>
+<section class="today">
+  <div class="section-head"><h2>Today</h2><a href="/activity">All activity</a></div>
+  {{if .Data.Today}}
+  {{template "activity" (activityIn .Data.Today .User.Timezone)}}
+  {{if .Data.TodayMore}}<p class="hint"><a href="/activity">More today →</a></p>{{end}}
+  {{else}}<p class="hint">Nothing has happened yet today.</p>{{end}}
+</section>
 {{end}}

@@ -159,7 +159,9 @@ func (s *Service) CreateBookFor(u store.User, ownerID int64, in BookInput) (int6
 	if err != nil {
 		return 0, bookError(err, in.Name)
 	}
-	s.tellBook(u, store.Book{ID: id, OwnerID: owner.ID, FamilyID: owner.FamilyID}, "created the recipe book "+quote(in.Name))
+	b := store.Book{ID: id, OwnerID: owner.ID, FamilyID: owner.FamilyID, Name: in.Name}
+	s.logBook(u, b, "created", "")
+	s.tellBook(u, b, "created the recipe book "+quote(in.Name))
 	return id, nil
 }
 
@@ -182,6 +184,11 @@ func (s *Service) UpdateBook(u store.User, id int64, in BookInput) error {
 	if err := s.Store.UpdateBook(b, s.now()); err != nil {
 		return bookError(err, in.Name)
 	}
+	detail := ""
+	if old != b.Name {
+		detail = "was " + quote(old)
+	}
+	s.logBook(u, b, "edited", detail)
 	s.tellBook(u, b, "edited the recipe book "+quote(old))
 	return nil
 }
@@ -198,6 +205,7 @@ func (s *Service) DeleteBook(u store.User, id int64) error {
 	if err := s.Store.DeleteBook(id); err != nil {
 		return err
 	}
+	s.logBook(u, b, "deleted", "")
 	s.TellOwner(u, b.OwnerID, b.FamilyID, "deleted the recipe book "+quote(b.Name), "/books")
 	return nil
 }
@@ -230,6 +238,7 @@ func (s *Service) AddTask(u store.User, bookID, taskID int64) error {
 	if err != nil {
 		return bookError(err, b.Name)
 	}
+	s.logBook(u, b, "added", t.Title)
 	s.tellBook(u, b, "added "+quote(t.Title)+" to the recipe book "+quote(b.Name))
 	return nil
 }
@@ -247,6 +256,7 @@ func (s *Service) RemoveRecipe(u store.User, bookID, recipeID int64) error {
 	if err := s.Store.DeleteRecipe(bookID, recipeID); err != nil {
 		return err
 	}
+	s.logBook(u, b, "removed", r.Title)
 	s.tellBook(u, b, "took "+quote(r.Title)+" out of the recipe book "+quote(b.Name))
 	return nil
 }
@@ -266,6 +276,7 @@ func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool) err
 	}
 	changed, err := s.setRecipeOn(u, b, r, on)
 	if err == nil && changed {
+		s.logBook(u, b, onWords(on), r.Title)
 		s.tellBook(u, b, onWords(on)+" "+quote(r.Title)+" in the recipe book "+quote(b.Name))
 	}
 	return err
@@ -316,6 +327,7 @@ func (s *Service) SetBookOn(u store.User, bookID int64, on bool) (int, error) {
 	n := 0
 	defer func() {
 		if n > 0 {
+			s.logBook(u, b, onWords(on), fmt.Sprintf("%d task(s)", n))
 			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the recipe book %s", onWords(on), n, quote(b.Name)))
 		}
 	}()
@@ -466,7 +478,12 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	if errors.Is(err, store.ErrRecipeExists) { // titles differing only in case the map missed
 		return 0, invalid("the book has a task more than once")
 	}
-	return id, bookError(err, in.Name)
+	if err != nil {
+		return 0, bookError(err, in.Name)
+	}
+	book.ID = id
+	s.logBook(u, book, "imported", fmt.Sprintf("%d task(s), all paused", len(recipes)))
+	return id, nil
 }
 
 // ImportBook makes u's own copy of someone else's public book, as

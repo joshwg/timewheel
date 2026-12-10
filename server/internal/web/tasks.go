@@ -24,6 +24,14 @@ type homeData struct {
 	When     string       // the upcoming list's timeframe (tasks.Timeframes)
 	Frames   []frameLink
 	Any      bool // the user has tasks at all, before searching
+	// A search shows a few matches at first: Shown of Total.
+	Shown, Total int
+	AllURL       string // shows every match; "" when the search is too short
+	MinChars     int    // how long a search must be to show every match
+	// Today is today's activity in the user's family, newest first;
+	// TodayMore is set when there was more than it shows.
+	Today     []activityRow
+	TodayMore bool
 }
 
 // frameLink is one of the upcoming list's timeframe buttons.
@@ -39,7 +47,8 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	d := homeData{Q: strings.TrimSpace(r.URL.Query().Get("q")), When: r.URL.Query().Get("when"), Any: len(list) > 0}
+	d := homeData{Q: strings.TrimSpace(r.URL.Query().Get("q")), When: r.URL.Query().Get("when"), Any: len(list) > 0,
+		MinChars: config.TaskSearchAllMinChars}
 	for _, f := range tasks.Timeframes {
 		v := url.Values{}
 		if d.Q != "" {
@@ -55,17 +64,27 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		d.Frames = append(d.Frames, frameLink{Label: f.Label, URL: link, On: f.Key == d.When})
 	}
 	now := time.Now()
-	for _, t := range list {
-		if !tasks.Matches(t, d.Q) {
-			continue
+	today, more, err := s.cfg.Tasks.Activity(u, tasks.ActivityQuery{Today: true, Limit: config.ActivityTodayShown})
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	d.Today, d.TodayMore = activityRows(today), more
+	shown, total := tasks.Search(list, d.Q, r.URL.Query().Get("all") == "1", d.When, u.Timezone, now)
+	d.Shown, d.Total = len(shown), total
+	if d.Shown < d.Total && tasks.CanSearchAll(d.Q) {
+		v := url.Values{"q": {d.Q}, "all": {"1"}}
+		if d.When != "" {
+			v.Set("when", d.When)
 		}
+		d.AllURL = "/?" + v.Encode()
+	}
+	for _, t := range shown {
 		switch tasks.Status(t, now) {
 		case "due", "overdue":
 			d.Due = append(d.Due, t)
 		case "upcoming":
-			if tasks.Within(t, d.When, u.Timezone, now) {
-				d.Upcoming = append(d.Upcoming, t)
-			}
+			d.Upcoming = append(d.Upcoming, t)
 		default:
 			d.Inactive = append(d.Inactive, t)
 		}

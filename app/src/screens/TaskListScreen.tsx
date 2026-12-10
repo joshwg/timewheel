@@ -3,13 +3,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import type { Api, Task } from '../api';
-import { REFRESH_EVERY_MS } from '../config';
-import { matches, TIMEFRAMES, type Timeframe, within } from '../filters';
+import type { Activity, Api, Task } from '../api';
+import { REFRESH_EVERY_MS, TODAY_SHOWN } from '../config';
+import { canSearchAll, SEARCH_ALL_MIN_CHARS, search, TIMEFRAMES, type Timeframe } from '../filters';
 import { relative, when } from '../format';
 import { dismissTask } from '../notifications';
 import { useTheme } from '../theme';
 import { Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
+import { ActivityList } from '../ActivityList';
 
 type Props = {
   api: Api;
@@ -21,21 +22,39 @@ type Props = {
   onNew: () => void;
   onSettings: () => void;
   onBooks: () => void;
+  onActivity: () => void;
+  onOpenBook: (id: number) => void;
   onError: (err: unknown) => void;
 };
 
-export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettings, onBooks, onError }: Props) {
+export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettings, onBooks, onActivity, onOpenBook, onError }: Props) {
   const t = useTheme();
   const [list, setList] = useState<Task[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
-  const [q, setQ] = useState('');
+  const [typed, setTyped] = useState(''); // the search box, as typed
+  const [q, setQ] = useState(''); // the search, once typing pauses
+  const [showAll, setShowAll] = useState(false);
   const [frame, setFrame] = useState<Timeframe>('');
+  const [today, setToday] = useState<{ entries: Activity[]; more: boolean } | null>(null);
+
+  // Search a moment after typing stops; a new search starts with a few matches.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQ(typed);
+      setShowAll(false);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [typed]);
 
   const load = useCallback(async () => {
     try {
-      setList(await api.tasks());
+      // Today's activity is extra: the list still loads without it (an
+      // older server, say).
+      const [tasks, log] = await Promise.all([api.tasks(), api.activity({ today: true }).catch(() => null)]);
+      setList(tasks);
+      setToday(log);
       setError('');
     } catch (err) {
       setError((err as Error).message);
@@ -69,10 +88,11 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
     }
   };
 
-  const found = list?.filter((x) => matches(x, q)) ?? [];
-  const due = found.filter((x) => x.status === 'due' || x.status === 'overdue');
-  const upcoming = found.filter((x) => x.status === 'upcoming' && within(x, frame));
-  const inactive = found.filter((x) => x.status === 'paused' || x.status === 'finished');
+  const { shown, total } = search(list ?? [], q, showAll, frame);
+  const due = shown.filter((x) => x.status === 'due' || x.status === 'overdue');
+  const upcoming = shown.filter((x) => x.status === 'upcoming');
+  const inactive = shown.filter((x) => x.status === 'paused' || x.status === 'finished');
+  const searching = q.trim() !== '';
   const narrowed = q.trim() !== '' || frame !== '';
   // Upcoming stays (with its timeframe chips) while the list is narrowed,
   // so a timeframe with nothing in it can be changed back.
@@ -108,8 +128,8 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
             <ErrorText>{error}</ErrorText>
             {list && list.length > 0 ? (
               <TextInput
-                value={q}
-                onChangeText={setQ}
+                value={typed}
+                onChangeText={setTyped}
                 placeholder="Task name contains…"
                 placeholderTextColor={t.muted}
                 autoCorrect={false}
@@ -118,6 +138,20 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
                 accessibilityLabel="Search tasks by name"
                 style={[styles.search, { color: t.fg, backgroundColor: t.card, borderColor: t.line }]}
               />
+            ) : null}
+            {searching ? (
+              <View style={styles.count}>
+                <Hint style={{ marginTop: 0, flexShrink: 1 }}>
+                  {total === 0
+                    ? `No task has “${q.trim()}” in its name.`
+                    : shown.length < total
+                      ? `Showing ${shown.length} of ${total} matches.${canSearchAll(q) ? '' : ` Type at least ${SEARCH_ALL_MIN_CHARS} characters to see them all.`}`
+                      : `${total} match${total === 1 ? '' : 'es'}.`}
+                </Hint>
+                {shown.length < total && canSearchAll(q) ? (
+                  <Button small kind="ghost" title={`Show all ${total}`} onPress={() => setShowAll(true)} />
+                ) : null}
+              </View>
             ) : null}
           </>
         }
@@ -143,11 +177,37 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
             ) : null}
             {section.key === 'upcoming' && section.data.length === 0 ? (
               <Hint style={{ marginTop: 0, marginBottom: 8 }}>
-                {q.trim() ? 'No upcoming task matches.' : 'Nothing coming up in this timeframe.'}
+                {shown.length < total
+                  ? 'More matches than shown; see above.'
+                  : searching
+                    ? 'No upcoming task matches.'
+                    : 'Nothing coming up in this timeframe.'}
               </Hint>
             ) : null}
           </>
         )}
+        ListFooterComponent={
+          list && list.length > 0 && today ? (
+            <View style={{ marginTop: 18 }}>
+              <View style={styles.todayHead}>
+                <Text style={[styles.section, { color: t.fg, marginTop: 0 }]}>Today</Text>
+                <Pressable accessibilityRole="button" onPress={onActivity} hitSlop={12}>
+                  <Text style={{ color: t.accent }}>All activity</Text>
+                </Pressable>
+              </View>
+              {today.entries.length > 0 ? (
+                <ActivityList entries={today.entries.slice(0, TODAY_SHOWN)} onOpenTask={onOpen} onOpenBook={onOpenBook} />
+              ) : (
+                <Hint style={{ marginTop: 0 }}>Nothing has happened yet today.</Hint>
+              )}
+              {today.more || today.entries.length > TODAY_SHOWN ? (
+                <Pressable onPress={onActivity} hitSlop={8}>
+                  <Text style={{ color: t.accent, marginTop: 8 }}>More today →</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null
+        }
         stickySectionHeadersEnabled={false}
         renderItem={({ item }) => (
           <Pressable
@@ -205,8 +265,10 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
 const styles = StyleSheet.create({
   list: { padding: 14, paddingBottom: 100 },
   headerLinks: { flexDirection: 'row', gap: 18 },
+  todayHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   search: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16, marginBottom: 4 },
   frames: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4 },
+  count: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
   banner: { padding: 10, borderRadius: 8, marginBottom: 10, overflow: 'hidden' },
   section: { fontSize: 15, fontWeight: '700', marginTop: 10, marginBottom: 8 },
   row: {

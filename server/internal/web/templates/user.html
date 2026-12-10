@@ -57,6 +57,7 @@
     <button class="ghost">Create book{{if not $self}} for {{$u.Name}}{{end}}</button>
   </form>
 </section>
+<p><a class="button ghost" href="/activity?user={{$u.ID}}">Activity by or about {{$u.Name}}</a></p>
 <section class="card">
   <h2>Phones and tablets</h2>
   {{template "devices" (devicesAt .Data.Devices (printf "/admin/users/%d" $u.ID))}}

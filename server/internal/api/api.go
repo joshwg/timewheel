@@ -50,6 +50,7 @@ func (a *API) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/tasks/{id}/complete", a.device(a.completeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/skip", a.device(a.skipTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/pause", a.device(a.pauseTask))
+	m.HandleFunc("GET /api/v1/activity", a.device(a.activity))
 	m.HandleFunc("GET /api/v1/books", a.device(a.listBooks))
 	m.HandleFunc("POST /api/v1/books", a.device(a.createBook))
 	m.HandleFunc("POST /api/v1/books/import", a.device(a.importFile))
@@ -284,6 +285,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, err)
 		return
 	}
+	a.Tasks.LogDevice(c.User, c.User.ID, c.Device, "signed out")
 	w.WriteHeader(http.StatusNoContent)
 }
 

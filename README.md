@@ -61,6 +61,12 @@ books**), and add copies of their tasks to it, each title once.
 - A recipe keeps a link to its task, so turning it on resumes that task, or
   makes a new one if the task was deleted.
 
+## Activity
+
+The **Activity** page shows what has happened in your family: tasks created, edited, done, skipped, missed, paused and deleted; every reminder sent, with who got it and how; recipe-book changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or book they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
+
+Each family keeps whichever is larger: its last year of entries or its newest 1000. Change this with `TIMEWHEEL_ACTIVITY_RETENTION` and `TIMEWHEEL_ACTIVITY_KEEP_PER_FAMILY`.
+
 ## Schedules
 
 `once`, or every N `days`, `weeks` (on chosen weekdays), `months` (on a day,

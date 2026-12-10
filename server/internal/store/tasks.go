@@ -160,12 +160,17 @@ const (
 	EventMissed    = "missed"
 	EventPaused    = "paused"
 	EventResumed   = "resumed"
+	EventDeleted   = "deleted" // in the activity log only: the history goes with the task
 )
 
+// addEvent adds a line to a task's history, and to the activity log.
 func addEvent(tx *sql.Tx, e Event) error {
 	_, err := tx.Exec("INSERT INTO task_events (task_id, user_id, kind, due_at, note, at) VALUES (?, ?, ?, ?, ?, ?)",
 		e.TaskID, idPtr(e.UserID), e.Kind, msPtr(e.DueAt), e.Note, ms(e.At))
-	return err
+	if err != nil {
+		return err
+	}
+	return logTaskEvent(tx, e)
 }
 
 // AddEvent adds one line to a task's history.
@@ -247,9 +252,15 @@ func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events
 	})
 }
 
-// DeleteTask deletes a task and its history.
-func (s *Store) DeleteTask(id int64) error {
-	return affected(s.db.Exec("DELETE FROM tasks WHERE id = ?", id))
+// DeleteTask deletes a task and its history; the activity log keeps a
+// "deleted" entry by user by.
+func (s *Store) DeleteTask(id, by int64, now time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if err := logTaskEvent(tx, Event{TaskID: id, UserID: &by, Kind: EventDeleted, At: now}); err != nil {
+			return err
+		}
+		return affected(tx.Exec("DELETE FROM tasks WHERE id = ?", id))
+	})
 }
 
 // Events returns a task's latest events, newest first.

@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"path/filepath"
@@ -415,5 +416,38 @@ func TestFamilyOfTwoBooks(t *testing.T) {
 	}
 	if got := f.rec.take(); len(got) != 0 {
 		t.Fatalf("family changes sent %v", got)
+	}
+}
+
+// TestSearchShowsAFewUnlessLongEnough: a search shows the first ten
+// matches; all of them only when asked and the search has 3+ characters.
+func TestSearchShowsAFewUnlessLongEnough(t *testing.T) {
+	f := newFixture(t)
+	for i := range 12 {
+		if _, err := f.svc.Create(f.ann, daily(fmt.Sprintf("Plant bed %d", i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.svc.Create(f.ann, daily("Dishes"))
+	list, _ := f.st.VisibleTasks(f.ann)
+	for _, c := range []struct {
+		q          string
+		all        bool
+		shown, got int
+	}{
+		{"", false, 13, 13}, // no search: everything
+		{"pl", false, 10, 12},
+		{"pl", true, 10, 12}, // too short to show all
+		{"pla", false, 10, 12},
+		{"pla", true, 12, 12},
+		{"dish", false, 1, 1},
+	} {
+		shown, total := Search(list, c.q, c.all, "", "America/Denver", f.clock)
+		if len(shown) != c.shown || total != c.got {
+			t.Errorf("Search(%q, all=%v) = %d of %d, want %d of %d", c.q, c.all, len(shown), total, c.shown, c.got)
+		}
+	}
+	if CanSearchAll("  ab ") || !CanSearchAll("abc") {
+		t.Error("CanSearchAll counts trimmed characters")
 	}
 }

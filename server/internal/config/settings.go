@@ -54,6 +54,7 @@ func durations() []durationSetting {
 		{"TIMEWHEEL_LOGIN_HARD_WINDOW", &LoginHardWindow, time.Second, day},
 		{"TIMEWHEEL_LOGIN_ATTEMPT_RETENTION", &LoginAttemptRetention, time.Hour, 3650 * day},
 		{"TIMEWHEEL_TASK_EVENT_RETENTION", &TaskEventRetention, 30 * day, 36500 * day},
+		{"TIMEWHEEL_ACTIVITY_RETENTION", &ActivityRetention, day, 36500 * day},
 		{"TIMEWHEEL_REMINDER_TICK", &ReminderTick, 5 * time.Second, 10 * time.Minute},
 		{"TIMEWHEEL_NOTIFY_SEND_TIMEOUT", &NotifySendTimeout, time.Second, 2 * time.Minute},
 		{"TIMEWHEEL_HTTP_READ_HEADER_TIMEOUT", &HTTPReadHeaderTimeout, time.Second, 10 * time.Minute},
@@ -68,6 +69,7 @@ func ints() []intSetting {
 	return []intSetting{
 		{"TIMEWHEEL_LOGIN_SOFT_ATTEMPTS", &LoginSoftAttempts, 1, 100},
 		{"TIMEWHEEL_LOGIN_HARD_ATTEMPTS", &LoginHardAttempts, 1, 100},
+		{"TIMEWHEEL_ACTIVITY_KEEP_PER_FAMILY", &ActivityKeepPerFamily, 10, 1000000},
 	}
 }
 

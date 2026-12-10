@@ -18,6 +18,7 @@ import { Api, type Me, SignedOutError, type TaskDetail } from './src/api';
 import { LOCK_AFTER_MS } from './src/config';
 import { dismissTask, intentOf, type NotificationIntent, registerForPush } from './src/notifications';
 import { BookScreen } from './src/screens/BookScreen';
+import { ActivityScreen } from './src/screens/ActivityScreen';
 import { BooksScreen } from './src/screens/BooksScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PinScreen } from './src/screens/PinScreen';
@@ -36,6 +37,7 @@ type Route =
   | { name: 'form'; editing: TaskDetail | null }
   | { name: 'settings' }
   | { name: 'books' }
+  | { name: 'activity' }
   | { name: 'book'; id: number | null } // null: a new book
   | { name: 'pin' };
 
@@ -209,6 +211,19 @@ function Main() {
             onNew={() => push({ name: 'form', editing: null })}
             onSettings={() => push({ name: 'settings' })}
             onBooks={() => push({ name: 'books' })}
+            onActivity={() => push({ name: 'activity' })}
+            onOpenBook={(id) => push({ name: 'book', id })}
+            onError={onError}
+          />
+        );
+        break;
+      case 'activity':
+        screen = (
+          <ActivityScreen
+            api={api}
+            onBack={pop}
+            onOpenTask={(id) => push({ name: 'task', id })}
+            onOpenBook={(id) => push({ name: 'book', id })}
             onError={onError}
           />
         );

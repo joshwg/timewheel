@@ -278,7 +278,15 @@ func (s *Service) RegisterDevice(userID int64, name, platform string) (string, s
 		platform = "other"
 	}
 	d, err := s.Store.CreateDevice(hash, userID, name, platform, s.now())
-	return token, d, err
+	if err != nil {
+		return "", d, err
+	}
+	// The activity log shows each new device: private to its owner.
+	if err := s.Store.LogActivity(store.Activity{At: s.now(), OwnerID: &userID, Private: true, ActorID: &userID,
+		SubjectType: store.SubjectDevice, SubjectID: d.ID, Kind: "signed in", Subject: d.Name, Detail: platform}); err != nil {
+		return "", d, err
+	}
+	return token, d, nil
 }
 
 // ErrDeviceOff: the device was turned off from the website.
@@ -306,7 +314,7 @@ func (s *Service) AuthenticateDevice(token string) (store.Device, store.User, er
 func (s *Service) Cleanup() error {
 	now := s.now()
 	return s.Store.Cleanup(now, now.Add(-config.DeviceIdleExpiry), now.Add(-config.LoginAttemptRetention),
-		now.Add(-config.TaskEventRetention))
+		now.Add(-config.TaskEventRetention), now.Add(-config.ActivityRetention), config.ActivityKeepPerFamily)
 }
 
 // ---- profile ----

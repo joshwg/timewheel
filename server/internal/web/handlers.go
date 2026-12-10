@@ -178,12 +178,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	if err := s.cfg.Store.DeleteDevice(id, currentUser(r).ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+	id, _ := pathID(r)
+	u := currentUser(r)
+	if err := s.cfg.Tasks.RemoveDevice(u, u.ID, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		s.serverError(w, err)
 		return
 	}
@@ -192,13 +189,10 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 
 // deviceOn turns one of the user's devices off or back on.
 func (s *Server) deviceOn(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
+	id, _ := pathID(r)
+	u := currentUser(r)
 	on := r.PostFormValue("on") == "1"
-	if err := s.cfg.Store.SetDeviceDisabled(id, currentUser(r).ID, !on); errors.Is(err, store.ErrNotFound) {
+	if err := s.cfg.Tasks.SetDeviceOn(u, u.ID, id, on); errors.Is(err, store.ErrNotFound) {
 		http.NotFound(w, r)
 		return
 	} else if err != nil {

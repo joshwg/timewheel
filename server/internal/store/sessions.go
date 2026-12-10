@@ -201,9 +201,10 @@ func (s *Store) FailedLogins(username string, since time.Time) (int, time.Time, 
 }
 
 // Cleanup deletes expired sessions, devices unused since deviceSince,
-// login attempts before attemptsBefore and task history before
-// eventsBefore.
-func (s *Store) Cleanup(now, deviceSince, attemptsBefore, eventsBefore time.Time) error {
+// login attempts before attemptsBefore, task history before eventsBefore,
+// and activity entries before activityBefore beyond each family's newest
+// activityKeep.
+func (s *Store) Cleanup(now, deviceSince, attemptsBefore, eventsBefore, activityBefore time.Time, activityKeep int) error {
 	for _, q := range []struct {
 		sql string
 		arg time.Time
@@ -217,5 +218,5 @@ func (s *Store) Cleanup(now, deviceSince, attemptsBefore, eventsBefore time.Time
 			return err
 		}
 	}
-	return nil
+	return pruneActivity(s.db, activityBefore, activityKeep)
 }

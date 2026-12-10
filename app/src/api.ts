@@ -112,6 +112,20 @@ export type Book = {
 
 export type BookInput = { name: string; description: string; public: boolean };
 
+// An activity log entry, in words: Who did What. task_id or book_id is
+// set when it is about a task or book that still exists.
+export type Activity = {
+  id: number;
+  at: string;
+  who: string;
+  what: string;
+  detail: string;
+  task_id: number | null;
+  book_id: number | null;
+};
+
+export type ActivityType = '' | 'task' | 'notified' | 'book' | 'device';
+
 // SignedOutError is thrown when the server no longer accepts the token.
 export class SignedOutError extends Error {}
 
@@ -217,6 +231,14 @@ export class Api {
   complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
   skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
   setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
+
+  activity = (opts: { type?: ActivityType; before?: number; today?: boolean } = {}) => {
+    const p = new URLSearchParams();
+    if (opts.type) p.set('type', opts.type);
+    if (opts.before) p.set('before', String(opts.before));
+    if (opts.today) p.set('today', '1');
+    return this.call<{ entries: Activity[]; more: boolean }>('GET', `/api/v1/activity?${p}`);
+  };
 
   books = (q = '') => this.call<{ mine: Book[]; public: Book[] }>('GET', `/api/v1/books?q=${encodeURIComponent(q)}`);
   book = async (id: number) => (await this.call<{ book: Book }>('GET', `/api/v1/books/${id}`)).book;

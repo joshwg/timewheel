@@ -671,26 +671,38 @@ func TestFamilyOfTwo(t *testing.T) {
 		}
 		return string(b)
 	}
+	// The home page's task list, without its Today activity.
+	home := func(c *http.Client, path string) string {
+		t.Helper()
+		b, _, _ := strings.Cut(page(c, path), `<section class="today">`)
+		return b
+	}
+	// Today's activity is the family's: Bob sees Ann's shared task made,
+	// but nothing of her private one.
+	if b := page(bob, "/"); !strings.Contains(b, `<strong>Ann</strong> <a href="/tasks/1">created the task “Water the plants”</a>`) ||
+		strings.Contains(b, "Water diary") || strings.Contains(b, "<strong>Ann</strong> signed in") {
+		t.Fatalf("bob's today:\n%s", b)
+	}
 	// Search: "water" finds both of Ann's for her, only the shared one for Bob.
-	if b := page(ann, "/?q=WATER"); !strings.Contains(b, "Water the plants") || !strings.Contains(b, "Water diary") || strings.Contains(b, "Mow lawn") {
+	if b := home(ann, "/?q=WATER"); !strings.Contains(b, "Water the plants") || !strings.Contains(b, "Water diary") || strings.Contains(b, "Mow lawn") {
 		t.Fatalf("ann searching water:\n%s", b)
 	}
-	if b := page(bob, "/?q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
+	if b := home(bob, "/?q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
 		t.Fatalf("bob searching water:\n%s", b)
 	}
-	if b := page(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task has “zzz” in its name") {
+	if b := home(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task has “zzz” in its name") {
 		t.Fatalf("search with no match:\n%s", b)
 	}
 	// Timeframes: the plants are tomorrow.
-	if b := page(bob, "/?when=today"); strings.Contains(b, "Water the plants") {
+	if b := home(bob, "/?when=today"); strings.Contains(b, "Water the plants") {
 		t.Fatalf("today lists tomorrow's task:\n%s", b)
 	}
 	for _, when := range []string{"tomorrow", "week", ""} {
-		if b := page(bob, "/?when="+when); !strings.Contains(b, "Water the plants") {
+		if b := home(bob, "/?when="+when); !strings.Contains(b, "Water the plants") {
 			t.Fatalf("when=%s misses tomorrow's task", when)
 		}
 	}
-	if b := page(bob, "/?q=water&when=tomorrow"); !strings.Contains(b, `href="/?q=water&amp;when=week"`) {
+	if b := home(bob, "/?q=water&when=tomorrow"); !strings.Contains(b, `href="/?q=water&amp;when=week"`) {
 		t.Fatalf("timeframe buttons drop the search:\n%s", b)
 	}
 
@@ -738,5 +750,73 @@ func TestFamilyOfTwo(t *testing.T) {
 	case b := <-e.pushed:
 		t.Fatalf("family changes sent a push: %s", b)
 	default:
+	}
+
+	// The app's activity: the family's, with links to what still exists.
+	var log struct {
+		Entries []api.ActivityJSON
+		More    bool
+	}
+	if code := e.call("GET", "/api/v1/activity?today=1", annApp, nil, &log); code != 200 || len(log.Entries) == 0 {
+		t.Fatalf("activity: %d %+v", code, log)
+	}
+	var whats []string
+	for _, x := range log.Entries {
+		whats = append(whats, x.Who+" "+x.What)
+	}
+	all := strings.Join(whats, "\n")
+	for _, want := range []string{"Bob marked “Water all the plants” done", "Bob created the recipe book “Yard”",
+		"Ann added “Mow lawn” to the recipe book “Yard”", "Ann created the task “Water diary”"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("ann's activity lacks %q:\n%s", want, all)
+		}
+	}
+	e.call("GET", "/api/v1/activity", bobApp, nil, &log)
+	for _, x := range log.Entries {
+		if strings.Contains(x.What, "Water diary") {
+			t.Errorf("bob sees ann's private task: %+v", x)
+		}
+	}
+}
+
+// TestSearchPage: the home page's search shows ten matches, and offers
+// all of them once the search is 3 characters or more.
+func TestSearchPage(t *testing.T) {
+	e := newEnv(t)
+	token := e.appLogin("ann")
+	for i := range 12 {
+		e.call("POST", "/api/v1/tasks", token, map[string]any{"title": fmt.Sprintf("Plant bed %d", i+1), "repeat": "daily",
+			"time": "09:00", "reminder_interval_hours": 24}, nil)
+	}
+	ann := e.browser("ann")
+	get := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	count := func(page string) int { return strings.Count(page, `class="task-main"`) }
+	if p := get("/?q=pl"); count(p) != 10 || !strings.Contains(p, "Showing 10 of 12 matches") ||
+		!strings.Contains(p, "Type at least 3 characters") || strings.Contains(p, "all=1") {
+		t.Fatalf("short search: %d rows\n%s", count(p), p)
+	}
+	if p := get("/?q=pl&all=1"); count(p) != 10 {
+		t.Fatalf("short search asking for all: %d rows", count(p))
+	}
+	p := get("/?q=plant")
+	if count(p) != 10 || !strings.Contains(p, `href="/?all=1&amp;q=plant">Show all 12</a>`) {
+		t.Fatalf("long search: %d rows\n%s", count(p), p)
+	}
+	if p := get("/?all=1&q=plant"); count(p) != 12 || !strings.Contains(p, "12 matches.") {
+		t.Fatalf("show all: %d rows", count(p))
+	}
+	if p := get("/"); count(p) != 12 || strings.Contains(p, "search-count") {
+		t.Fatalf("no search: %d rows", count(p))
+	}
+	if p := get("/?q=zzz"); !strings.Contains(p, "No task has “zzz” in its name.") || !strings.Contains(p, "data-live-results") {
+		t.Fatalf("no match:\n%s", p)
 	}
 }

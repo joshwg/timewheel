@@ -166,6 +166,28 @@ var migrations = []string{
 	// 3: a device can be turned off from the website: no access, no
 	// notifications, until it is turned back on.
 	`ALTER TABLE devices ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;`,
+
+	// 4: the activity log: what happened, per family. Entries copy the
+	// names they show and don't depend on what they are about, so they
+	// outlive deleted tasks, books, devices and people.
+	`CREATE TABLE activity (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		at           INTEGER NOT NULL,
+		family_id    INTEGER REFERENCES families(id) ON DELETE SET NULL,
+		owner_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		private      INTEGER NOT NULL DEFAULT 0,
+		actor_id     INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		actor_name   TEXT    NOT NULL DEFAULT '',
+		as_admin     INTEGER NOT NULL DEFAULT 0,
+		subject_type TEXT    NOT NULL,
+		subject_id   INTEGER NOT NULL DEFAULT 0,
+		kind         TEXT    NOT NULL,
+		subject      TEXT    NOT NULL DEFAULT '',
+		detail       TEXT    NOT NULL DEFAULT ''
+	);
+	CREATE INDEX activity_family ON activity(family_id, id);
+	CREATE INDEX activity_owner ON activity(owner_id, id);
+	CREATE INDEX activity_at ON activity(at);`,
 }
 
 // Open opens (creating if missing) the database at path and brings its
