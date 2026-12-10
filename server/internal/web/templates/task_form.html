@@ -1,0 +1,85 @@
+{{define "content"}}
+{{$in := .Data.In}}
+<p class="crumbs"><a href="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/{{end}}">← Back</a></p>
+<h1>{{.Title}}</h1>
+<form method="post" action="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/tasks{{end}}" class="card task-form" id="task-form">
+  <label>Title <input name="title" value="{{$in.Title}}" maxlength="120" required autofocus placeholder="e.g. Change the furnace filter"></label>
+  <label>Notes <small class="hint">(optional, included in notifications)</small>
+    <textarea name="notes" rows="3" maxlength="2000">{{$in.Notes}}</textarea></label>
+
+  <fieldset>
+    <legend>When</legend>
+    <div class="row wrap">
+      <label>Repeat
+        <select name="repeat" id="repeat">
+          {{range $v := (list "once" "daily" "weekly" "monthly" "yearly")}}
+          <option value="{{$v}}"{{if eq $v $in.Repeat}} selected{{end}}>{{if eq $v "once"}}Just once{{else}}{{title $v}}{{end}}</option>
+          {{end}}
+        </select>
+      </label>
+      <label data-show="daily weekly monthly yearly">Every
+        <span class="every"><input name="every" type="number" min="1" max="100" value="{{$in.Every}}"> <span id="every-unit">weeks</span></span>
+      </label>
+      <label>At <input name="time" type="time" value="{{$in.Time}}" required></label>
+      <label><span id="start-label">Starting</span> <input name="start" type="date" value="{{$in.Start}}" required></label>
+    </div>
+    <div class="weekdays" data-show="weekly" role="group" aria-label="Days of the week">
+      {{range $d := seq 0 6}}
+      <label class="chip"><input type="checkbox" name="weekday" value="{{$d}}"{{if has $in.Weekdays $d}} checked{{end}}> {{slice (weekdayName $d) 0 3}}</label>
+      {{end}}
+    </div>
+    <div class="row wrap">
+      <label data-show="yearly">Month
+        <select name="month">
+          <option value="0">Same as start date</option>
+          {{range $m := seq 1 12}}<option value="{{$m}}"{{if eq $m $in.Month}} selected{{end}}>{{monthName $m}}</option>{{end}}
+        </select>
+      </label>
+      <label data-show="monthly yearly">Day of month
+        <select name="month_day">
+          <option value="0">Same as start date</option>
+          {{range $d := seq 1 31}}<option value="{{$d}}"{{if eq $d $in.MonthDay}} selected{{end}}>{{$d}}</option>{{end}}
+          <option value="-1"{{if eq $in.MonthDay -1}} selected{{end}}>Last day</option>
+        </select>
+      </label>
+    </div>
+    <label>Time zone
+      <input name="timezone" list="zones" value="{{$in.Timezone}}" required autocomplete="off">
+      <datalist id="zones">{{range .Data.Timezones}}<option value="{{.}}">{{end}}</datalist>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Reminders</legend>
+    <p class="hint">You're notified when it comes due. If nobody marks it done, remind again:</p>
+    <div class="row wrap">
+      <label class="inline">Up to <input name="reminder_max" type="number" min="0" max="10" value="{{$in.ReminderMax}}"> more times</label>
+      <label class="inline">every <input name="reminder_hours" type="number" min="1" max="168" value="{{$in.ReminderHrs}}"> hours</label>
+    </div>
+  </fieldset>
+
+  {{if .Data.InFamily}}
+  <fieldset>
+    <legend>Family</legend>
+    {{if .Data.OwnerOnly}}<input type="hidden" name="shared" value="1">
+    <p class="hint">This is a shared family task.</p>
+    {{else}}
+    <label class="inline"><input type="checkbox" name="shared" value="1" id="shared"{{if $in.Shared}} checked{{end}}> Share with my family</label>
+    {{end}}
+    <label data-shared>Notify
+      <select name="assignee">
+        <option value="0">Everyone in the family</option>
+        {{range .Data.Members}}<option value="{{.ID}}"{{if eq .ID $in.AssigneeID}} selected{{end}}>Only {{.Name}}</option>{{end}}
+      </select>
+    </label>
+  </fieldset>
+  {{end}}
+
+  <label class="inline"><input type="checkbox" name="paused" value="1"{{if $in.Paused}} checked{{end}}> Paused (no notifications)</label>
+  <div class="row">
+    <button>{{if .Data.ID}}Save{{else}}Create task{{end}}</button>
+    <a class="button ghost" href="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/{{end}}">Cancel</a>
+  </div>
+  {{if .Data.ID}}<p class="hint">Saving restarts the current occurrence from the new schedule.</p>{{end}}
+</form>
+{{end}}

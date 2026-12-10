@@ -1,0 +1,95 @@
+// What the app keeps on the phone, all in the secure store (Keychain on
+// iOS, Keystore-backed storage on Android): the server address, the device
+// token from logging in, and the PIN's salted hash.
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+
+const KEYS = {
+  server: 'tw.server',
+  token: 'tw.token',
+  username: 'tw.username',
+  pinHash: 'tw.pinHash',
+  pinSalt: 'tw.pinSalt',
+  pinFails: 'tw.pinFails',
+  biometric: 'tw.biometric',
+} as const;
+
+const opts: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
+
+async function get(key: string): Promise<string | null> {
+  return SecureStore.getItemAsync(key, opts);
+}
+
+async function set(key: string, value: string): Promise<void> {
+  await SecureStore.setItemAsync(key, value, opts);
+}
+
+async function del(key: string): Promise<void> {
+  await SecureStore.deleteItemAsync(key, opts);
+}
+
+export type Session = {
+  server: string;
+  token: string;
+  username: string;
+};
+
+// The signed-in session, or null when the phone is signed out.
+export async function loadSession(): Promise<Session | null> {
+  const [server, token, username] = await Promise.all([get(KEYS.server), get(KEYS.token), get(KEYS.username)]);
+  return server && token ? { server, token, username: username ?? '' } : null;
+}
+
+export async function saveSession(s: Session): Promise<void> {
+  await Promise.all([set(KEYS.server, s.server), set(KEYS.token, s.token), set(KEYS.username, s.username)]);
+}
+
+// The last server address used, to fill in the login screen.
+export async function lastServer(): Promise<string | null> {
+  return get(KEYS.server);
+}
+
+// Signs the phone out: forgets the token and the PIN (the server address
+// and username stay, to make logging in again easy).
+export async function clearSession(): Promise<void> {
+  await Promise.all([del(KEYS.token), del(KEYS.pinHash), del(KEYS.pinSalt), del(KEYS.pinFails), del(KEYS.biometric)]);
+}
+
+async function hashPin(pin: string, salt: string): Promise<string> {
+  return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${pin}`);
+}
+
+export async function hasPin(): Promise<boolean> {
+  return (await get(KEYS.pinHash)) != null;
+}
+
+export async function setPin(pin: string): Promise<void> {
+  const salt = Crypto.randomUUID();
+  await set(KEYS.pinSalt, salt);
+  await set(KEYS.pinHash, await hashPin(pin, salt));
+  await del(KEYS.pinFails);
+}
+
+// Checks a PIN; returns how many tries are left after a wrong one (0 means
+// the caller must sign out), or null when it was right.
+export async function checkPin(pin: string, maxAttempts: number): Promise<number | null> {
+  const [hash, salt, failsText] = await Promise.all([get(KEYS.pinHash), get(KEYS.pinSalt), get(KEYS.pinFails)]);
+  if (hash && salt && (await hashPin(pin, salt)) === hash) {
+    await del(KEYS.pinFails);
+    return null;
+  }
+  const fails = (parseInt(failsText ?? '0', 10) || 0) + 1;
+  await set(KEYS.pinFails, String(fails));
+  return Math.max(0, maxAttempts - fails);
+}
+
+export async function biometricEnabled(): Promise<boolean> {
+  return (await get(KEYS.biometric)) === '1';
+}
+
+export async function setBiometricEnabled(on: boolean): Promise<void> {
+  if (on) await set(KEYS.biometric, '1');
+  else await del(KEYS.biometric);
+}

@@ -1,0 +1,58 @@
+{{define "content"}}
+<h1>Account</h1>
+<div class="grid2">
+<section class="card">
+  <h2>Profile and notifications</h2>
+  {{$p := .Data.Profile}}
+  <form method="post" action="/account/profile">
+    <p class="hint">Username: <strong>{{.User.Username}}</strong>{{with .User.FamilyName}} · Family: <strong>{{.}}</strong>{{end}}</p>
+    <label>Name <input name="display_name" value="{{$p.DisplayName}}" maxlength="60"></label>
+    <label>Email <input name="email" type="email" value="{{$p.Email}}" maxlength="254" autocomplete="email"></label>
+    <label>Mobile phone <small class="hint">(for text reminders, coming later)</small>
+      <input name="phone" type="tel" value="{{$p.Phone}}" autocomplete="tel" placeholder="+1 555 123 4567"></label>
+    <label>Time zone
+      <input name="timezone" list="zones" value="{{$p.Timezone}}" required autocomplete="off" data-detect-tz>
+      <datalist id="zones">{{range .Data.Timezones}}<option value="{{.}}">{{end}}</datalist>
+    </label>
+    <label class="inline"><input type="checkbox" name="notify_push" value="1"{{if $p.NotifyPush}} checked{{end}}> Push notifications to my phones</label>
+    <label class="inline"><input type="checkbox" name="notify_email" value="1"{{if $p.NotifyEmail}} checked{{end}}> Email reminders</label>
+    <div class="row"><button>Save</button></div>
+  </form>
+  <form method="post" action="/account/test" class="row">
+    <button class="ghost">Send me a test notification</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Change password</h2>
+  <form method="post" action="/account/password">
+    <input type="hidden" name="username" value="{{.User.Username}}" autocomplete="username">
+    <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+    <label>New password again <input name="again" type="password" autocomplete="new-password" minlength="10" required></label>
+    <button>Change password</button>
+    <p class="hint">At least 10 characters. Changing it signs out your other browsers and phones.</p>
+  </form>
+</section>
+</div>
+<section class="card">
+  <h2>Phones</h2>
+  {{if .Data.Devices}}
+  <div class="scroll"><table>
+    <thead><tr><th>Name</th><th>Platform</th><th>Push</th><th>Signed in</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {{range .Data.Devices}}
+    <tr><td>{{.Name}}</td><td>{{.Platform}}</td><td>{{if .PushToken}}On{{else}}<span class="hint">Off</span>{{end}}</td>
+      <td>{{date .CreatedAt}}</td><td>{{relative (ptr .LastSeenAt)}}</td>
+      <td><form method="post" action="/account/devices/{{.ID}}/delete" data-confirm="Sign out {{.Name}}?"><button class="ghost small">Sign out</button></form></td></tr>
+    {{end}}
+    </tbody>
+  </table></div>
+  {{else}}<p class="hint">No phones yet. Install the Timewheel app and log in with your username and password.</p>{{end}}
+</section>
+{{with .Data.Members}}
+<section class="card">
+  <h2>Your family</h2>
+  <ul class="members">{{range .}}<li><span class="avatar" aria-hidden="true">{{initial .Name}}</span> {{.Name}}</li>{{end}}</ul>
+</section>
+{{end}}
+{{end}}

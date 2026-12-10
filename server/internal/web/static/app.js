@@ -1,0 +1,102 @@
+// app.js: the small amount of behaviour the pages have. The site works
+// without it; this only makes forms friendlier.
+//  - forms with data-confirm ask before submitting (deletes)
+//  - the task form shows only the fields its repeat uses
+//  - an empty time-zone field is filled with the browser's zone
+//  - the login page counts down a throttling wait
+//  - every password field gets a show/hide eye
+(function () {
+  "use strict";
+
+  document.addEventListener("submit", function (e) {
+    const form = e.target;
+    const msg = form.dataset && form.dataset.confirm;
+    if (msg && !window.confirm(msg)) e.preventDefault();
+  });
+
+  // ---- the task form ----
+  const form = document.getElementById("task-form");
+  if (form) {
+    const repeat = form.querySelector("#repeat");
+    const unit = form.querySelector("#every-unit");
+    const startLabel = form.querySelector("#start-label");
+    const shared = form.querySelector("#shared");
+    const units = { daily: "days", weekly: "weeks", monthly: "months", yearly: "years" };
+    const update = function () {
+      const r = repeat.value;
+      form.querySelectorAll("[data-show]").forEach(function (el) {
+        el.hidden = el.dataset.show.split(" ").indexOf(r) < 0;
+      });
+      if (unit) unit.textContent = units[r] || "";
+      if (startLabel) startLabel.textContent = r === "once" ? "On" : "Starting";
+      const assignee = form.querySelector("[data-shared]");
+      if (assignee && shared) assignee.hidden = !shared.checked;
+    };
+    repeat.addEventListener("change", update);
+    if (shared) shared.addEventListener("change", update);
+    update();
+  }
+
+  // ---- time zone ----
+  document.querySelectorAll("input[name=timezone]").forEach(function (el) {
+    if (el.value === "" || el.hasAttribute("data-detect-tz") && el.value === "UTC") {
+      try {
+        el.value = Intl.DateTimeFormat().resolvedOptions().timeZone || el.value;
+      } catch (_) { /* keep it */ }
+    }
+  });
+
+  // ---- show/hide password ----
+  const svg = function (paths) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
+  };
+  const eyeOpen = svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>');
+  const eyeShut = svg('<path d="M17.94 17.94A10.1 10.1 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94"/>' +
+    '<path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/>' +
+    '<path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M2 2l20 20"/>');
+  document.querySelectorAll("input[type=password]").forEach(function (input) {
+    const wrap = document.createElement("span");
+    wrap.className = "pw";
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "pw-eye";
+    const show = function (on) {
+      input.type = on ? "text" : "password";
+      eye.innerHTML = on ? eyeShut : eyeOpen;
+      eye.setAttribute("aria-pressed", on ? "true" : "false");
+      eye.setAttribute("aria-label", on ? "Hide password" : "Show password");
+      eye.title = on ? "Hide password" : "Show password";
+    };
+    eye.addEventListener("click", function () {
+      show(input.type === "password");
+      input.focus();
+    });
+    // Hide again on submit, so the browser never saves or restores it as plain text.
+    if (input.form) input.form.addEventListener("submit", function () { show(false); });
+    show(false);
+    wrap.appendChild(eye);
+  });
+
+  // ---- login cooldown ----
+  const box = document.getElementById("cooldown");
+  const button = document.getElementById("sign-in");
+  if (box && button) {
+    const timer = document.getElementById("cooldown-timer");
+    let left = parseInt(box.dataset.seconds, 10) || 0;
+    const tick = function () {
+      if (left <= 0) {
+        box.remove();
+        button.disabled = false;
+        return;
+      }
+      button.disabled = true;
+      timer.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+      left--;
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+})();

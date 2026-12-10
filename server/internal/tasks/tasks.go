@@ -1,0 +1,562 @@
+// Package tasks is what can be done with tasks, for the website and the
+// app's API alike: who may see and change a task, creating and editing
+// one from a person's input, marking an occurrence done or skipped,
+// pausing, and the reminder loop that announces due tasks and repeats the
+// reminder until someone acts.
+//
+// An occurrence's life: upcoming (DueAt set, NotifiedAt nil) → due (the
+// loop announced it: NotifiedAt set, follow-up reminders every
+// ReminderIntervalHours up to ReminderMax) → done or skipped by a person,
+// or missed when the next occurrence comes round first. Each move goes to
+// the task's history.
+package tasks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"timewheel/internal/auth"
+	"timewheel/internal/config"
+	"timewheel/internal/notify"
+	"timewheel/internal/schedule"
+	"timewheel/internal/store"
+)
+
+// Errors returned to the website and API.
+var (
+	// ErrForbidden: the user can't see or change this task.
+	ErrForbidden = errors.New("you can't change that task")
+	// ErrNothingDue: the task has no occurrence to complete or skip.
+	ErrNothingDue = errors.New("that task has nothing due")
+)
+
+// InvalidError is a problem with what the user entered; its message is
+// meant for them.
+type InvalidError struct{ Msg string }
+
+func (e *InvalidError) Error() string { return e.Msg }
+
+func invalid(format string, args ...any) error { return &InvalidError{fmt.Sprintf(format, args...)} }
+
+// Service does task operations against a store, and sends notifications.
+type Service struct {
+	Store  *store.Store
+	Notify *notify.Dispatcher
+	// BaseURL is the website's address, for links in emails
+	// ("https://timewheel.example.com").
+	BaseURL string
+	Log     *log.Logger
+	// Now is the clock; nil uses time.Now (tests set it).
+	Now func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// ---- access ----
+
+// CanSee reports whether u may see (and so act on) t: their own task, or
+// one shared with their family. Family members trust each other: anyone
+// who sees a task may edit it, complete it or pause it.
+func CanSee(u store.User, t store.Task) bool {
+	return t.OwnerID == u.ID || u.InFamily(t.FamilyID)
+}
+
+// CanDelete reports whether u may delete t: its owner, or an administrator.
+func CanDelete(u store.User, t store.Task) bool { return t.OwnerID == u.ID || u.IsAdmin }
+
+// Get returns a task u may see.
+func (s *Service) Get(u store.User, id int64) (store.Task, error) {
+	t, err := s.Store.Task(id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	if !CanSee(u, t) {
+		return store.Task{}, store.ErrNotFound // don't reveal that it exists
+	}
+	return t, nil
+}
+
+// ---- input ----
+
+// Input is a task as a person enters it, on the website or in the app.
+type Input struct {
+	Title    string `json:"title"`
+	Notes    string `json:"notes"`
+	Repeat   string `json:"repeat"`    // once, daily, weekly, monthly, yearly
+	Every    int    `json:"every"`     // N in "every N weeks"; 0 means 1
+	Weekdays []int  `json:"weekdays"`  // weekly: 0 = Sunday … 6 = Saturday
+	MonthDay int    `json:"month_day"` // monthly/yearly: 1–31, -1 = last day, 0 = the start date's day
+	Month    int    `json:"month"`     // yearly: 1–12, 0 = the start date's month
+	Time     string `json:"time"`      // "HH:MM", 24-hour
+	Start    string `json:"start"`     // "YYYY-MM-DD"; "" = today
+	Timezone string `json:"timezone"`  // IANA name; "" = the user's
+	// Shared puts the task in the user's family, for everyone to see.
+	Shared bool `json:"shared"`
+	// AssigneeID, when not 0, is the one family member who is notified;
+	// otherwise a shared task notifies the whole family, a private one its owner.
+	AssigneeID  int64 `json:"assignee_id"`
+	ReminderMax int   `json:"reminder_max"`
+	ReminderHrs int   `json:"reminder_interval_hours"`
+	Paused      bool  `json:"paused"`
+}
+
+// InputFor is the input that would recreate t, for filling in its edit form.
+func InputFor(t store.Task) Input {
+	in := Input{
+		Title: t.Title, Notes: t.Notes, Repeat: string(t.Rule.Repeat), Every: t.Rule.Every,
+		MonthDay: t.Rule.MonthDay, Month: int(t.Rule.Month), Time: fmt.Sprintf("%02d:%02d", t.Rule.TimeOfDay/60, t.Rule.TimeOfDay%60),
+		Start: t.Rule.Start.String(), Timezone: t.Timezone, Shared: t.FamilyID != nil,
+		ReminderMax: t.ReminderMax, ReminderHrs: t.ReminderIntervalHours, Paused: t.State.Paused,
+	}
+	for d := range 7 {
+		if t.Rule.Weekdays&(1<<d) != 0 {
+			in.Weekdays = append(in.Weekdays, d)
+		}
+	}
+	if t.AssigneeID != nil {
+		in.AssigneeID = *t.AssigneeID
+	}
+	return in
+}
+
+// DefaultInput is a new task's form: weekly on today's weekday at 9:00,
+// with up to three daily follow-up reminders.
+func DefaultInput(u store.User, now time.Time) Input {
+	loc := loadLocation(u.Timezone)
+	return Input{Repeat: "weekly", Every: 1, Weekdays: []int{int(now.In(loc).Weekday())}, Time: "09:00",
+		Start: schedule.DateOf(now.In(loc)).String(), Timezone: u.Timezone, Shared: u.FamilyID != nil,
+		ReminderMax: 3, ReminderHrs: 24}
+}
+
+// loadLocation returns the named zone, or UTC when it is unknown (it was
+// validated when saved, so that only happens if tzdata changes).
+func loadLocation(name string) *time.Location {
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+// ValidTimezone reports whether name is a usable IANA zone name.
+func ValidTimezone(name string) bool { return auth.ValidTimezone(name) }
+
+// build checks in and turns it into the task's fields (not its state).
+func (s *Service) build(u store.User, in Input, t *store.Task) error {
+	t.Title = strings.TrimSpace(in.Title)
+	t.Notes = strings.TrimSpace(strings.ReplaceAll(in.Notes, "\r\n", "\n"))
+	if t.Title == "" {
+		return invalid("a title is required")
+	}
+	if utf8.RuneCountInString(t.Title) > config.TaskTitleMaxLength {
+		return invalid("title must be at most %d characters", config.TaskTitleMaxLength)
+	}
+	if utf8.RuneCountInString(t.Notes) > config.TaskNotesMaxLength {
+		return invalid("notes must be at most %d characters", config.TaskNotesMaxLength)
+	}
+	t.Timezone = in.Timezone
+	if t.Timezone == "" {
+		t.Timezone = u.Timezone
+	}
+	if !ValidTimezone(t.Timezone) {
+		return invalid("unknown time zone %q", t.Timezone)
+	}
+	loc := loadLocation(t.Timezone)
+
+	r := schedule.Rule{Repeat: schedule.Repeat(in.Repeat), Every: max(in.Every, 1), MonthDay: in.MonthDay, Month: time.Month(in.Month)}
+	var err error
+	if r.TimeOfDay, err = schedule.ParseTimeOfDay(in.Time); err != nil {
+		return invalid("%v", err)
+	}
+	if strings.TrimSpace(in.Start) == "" {
+		r.Start = schedule.DateOf(s.now().In(loc))
+	} else if r.Start, err = schedule.ParseDate(in.Start); err != nil {
+		return invalid("%v", err)
+	}
+	for _, d := range in.Weekdays {
+		if d < 0 || d > 6 {
+			return invalid("weekday %d isn't 0–6", d)
+		}
+		r.Weekdays |= 1 << d
+	}
+	switch r.Repeat {
+	case schedule.Once:
+		r.Every = 1
+	case schedule.Weekly:
+		if r.Weekdays == 0 {
+			r.Weekdays = 1 << time.Date(r.Start.Year, r.Start.Month, r.Start.Day, 0, 0, 0, 0, time.UTC).Weekday()
+		}
+	case schedule.Monthly, schedule.Yearly:
+		if r.MonthDay == 0 {
+			r.MonthDay = r.Start.Day
+		}
+		if r.Repeat == schedule.Yearly && r.Month == 0 {
+			r.Month = r.Start.Month
+		}
+	}
+	// Keep only the fields the repeat uses, so stored rules compare simply.
+	if r.Repeat != schedule.Weekly {
+		r.Weekdays = 0
+	}
+	if r.Repeat != schedule.Monthly && r.Repeat != schedule.Yearly {
+		r.MonthDay = 0
+	}
+	if r.Repeat != schedule.Yearly {
+		r.Month = 0
+	}
+	if err := r.Validate(config.TaskRepeatEveryMax); err != nil {
+		return invalid("%v", err)
+	}
+	t.Rule = r
+
+	if in.ReminderMax < 0 || in.ReminderMax > config.ReminderMaxCount {
+		return invalid("follow-up reminders must be between 0 and %d", config.ReminderMaxCount)
+	}
+	t.ReminderMax = in.ReminderMax
+	t.ReminderIntervalHours = in.ReminderHrs
+	if t.ReminderIntervalHours == 0 {
+		t.ReminderIntervalHours = 24
+	}
+	if t.ReminderIntervalHours < config.ReminderMinIntervalHours || t.ReminderIntervalHours > config.ReminderMaxIntervalHours {
+		return invalid("hours between reminders must be between %d and %d", config.ReminderMinIntervalHours, config.ReminderMaxIntervalHours)
+	}
+
+	// Sharing and assignment. An edit by a family member keeps the task's
+	// family; a new or private task uses the editor's.
+	t.FamilyID, t.AssigneeID = nil, nil
+	family := u.FamilyID
+	if in.Shared {
+		if family == nil {
+			return invalid("you aren't in a family, so the task can't be shared")
+		}
+		t.FamilyID = family
+	}
+	if in.AssigneeID != 0 {
+		switch {
+		case t.FamilyID == nil && (in.AssigneeID == t.OwnerID || in.AssigneeID == u.ID):
+			// A private task notifies its owner anyway.
+		case t.FamilyID == nil:
+			return invalid("only a shared task can be assigned to someone else")
+		default:
+			a, err := s.Store.User(in.AssigneeID)
+			if err != nil || !a.InFamily(t.FamilyID) || a.Disabled {
+				return invalid("the assignee must be a member of your family")
+			}
+			t.AssigneeID = &a.ID
+		}
+	}
+	return nil
+}
+
+// firstState is the state of a new, edited or resumed task: the first
+// occurrence from now, nothing announced yet.
+func firstState(t store.Task, paused bool, now time.Time) (store.TaskState, error) {
+	st := store.TaskState{Paused: paused}
+	due, ok := t.Rule.First(now, loadLocation(t.Timezone))
+	if !ok {
+		if t.Rule.Repeat == schedule.Once {
+			return st, invalid("that date and time has already passed")
+		}
+		return st, invalid("that schedule never comes due")
+	}
+	st.DueAt = &due
+	return st, nil
+}
+
+// Create makes a task owned by u.
+func (s *Service) Create(u store.User, in Input) (int64, error) {
+	t := store.Task{OwnerID: u.ID}
+	if err := s.build(u, in, &t); err != nil {
+		return 0, err
+	}
+	now := s.now()
+	var err error
+	if t.State, err = firstState(t, in.Paused, now); err != nil {
+		return 0, err
+	}
+	return s.Store.CreateTask(t, u.ID, now)
+}
+
+// Update edits a task u may see. The current occurrence starts over from
+// the new schedule.
+func (s *Service) Update(u store.User, id int64, in Input) error {
+	t, err := s.Get(u, id)
+	if err != nil {
+		return err
+	}
+	// A member editing someone else's shared task can't take it out of
+	// the family: only its owner can make it private.
+	if t.OwnerID != u.ID && t.FamilyID != nil {
+		in.Shared = true
+	}
+	if err := s.build(u, in, &t); err != nil {
+		return err
+	}
+	now := s.now()
+	if t.State, err = firstState(t, in.Paused, now); err != nil {
+		return err
+	}
+	return s.Store.UpdateTask(t, u.ID, now)
+}
+
+// Delete deletes a task u owns (or any, for an administrator) that u can see.
+func (s *Service) Delete(u store.User, id int64) error {
+	t, err := s.Get(u, id)
+	if err != nil {
+		return err
+	}
+	if !CanDelete(u, t) {
+		return ErrForbidden
+	}
+	return s.Store.DeleteTask(id)
+}
+
+// ---- acting on occurrences ----
+
+// Complete marks the task's current occurrence done (even before it is
+// due) and moves to the next.
+func (s *Service) Complete(u store.User, id int64, note string) error {
+	return s.finish(u, id, store.EventCompleted, note)
+}
+
+// Skip passes over the current occurrence without doing it.
+func (s *Service) Skip(u store.User, id int64, note string) error {
+	return s.finish(u, id, store.EventSkipped, note)
+}
+
+func (s *Service) finish(u store.User, id int64, kind, note string) error {
+	note = strings.TrimSpace(note)
+	if utf8.RuneCountInString(note) > config.TaskEventNoteMaxLength {
+		return invalid("note must be at most %d characters", config.TaskEventNoteMaxLength)
+	}
+	for range 3 { // retry if the reminder loop changes it meanwhile
+		t, err := s.Get(u, id)
+		if err != nil {
+			return err
+		}
+		if t.State.DueAt == nil {
+			return ErrNothingDue
+		}
+		now := s.now()
+		after := *t.State.DueAt
+		if now.After(after) {
+			after = now
+		}
+		next := store.TaskState{Paused: t.State.Paused}
+		if due, ok := t.Rule.Next(after, loadLocation(t.Timezone)); ok {
+			next.DueAt = &due
+		}
+		err = s.Store.SetTaskState(id, t.State, next, now,
+			store.Event{UserID: &u.ID, Kind: kind, DueAt: t.State.DueAt, Note: note, At: now})
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	return store.ErrConflict
+}
+
+// SetPaused pauses a task (no notifications) or resumes it from the next
+// occurrence after now.
+func (s *Service) SetPaused(u store.User, id int64, paused bool) error {
+	for range 3 {
+		t, err := s.Get(u, id)
+		if err != nil {
+			return err
+		}
+		if t.State.Paused == paused {
+			return nil
+		}
+		now := s.now()
+		next := t.State
+		next.Paused = paused
+		kind := store.EventPaused
+		if !paused {
+			kind = store.EventResumed
+			if next, err = firstState(t, false, now); err != nil {
+				if t.Rule.Repeat != schedule.Once {
+					return err
+				}
+				next = store.TaskState{} // a passed one-time task stays finished
+			}
+		}
+		err = s.Store.SetTaskState(id, t.State, next, now, store.Event{UserID: &u.ID, Kind: kind, At: now})
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	return store.ErrConflict
+}
+
+// ---- the reminder loop ----
+
+// Run announces due tasks and sends reminders every ReminderTick until ctx
+// ends.
+func (s *Service) Run(ctx context.Context) {
+	tick := time.NewTicker(config.ReminderTick)
+	defer tick.Stop()
+	for {
+		s.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// Tick does one pass of the reminder loop.
+func (s *Service) Tick(ctx context.Context) {
+	now := s.now()
+	list, err := s.Store.ActiveTasks(now)
+	if err != nil {
+		s.Log.Printf("reminders: %v", err)
+		return
+	}
+	for _, t := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.step(ctx, t, now); err != nil && !errors.Is(err, store.ErrConflict) {
+			s.Log.Printf("reminders: task %d: %v", t.ID, err)
+		}
+	}
+}
+
+// step moves one active task along: marks a passed occurrence missed,
+// announces a newly due one, or sends a follow-up reminder. It saves the
+// new state before sending, so a task someone completes at the same moment
+// isn't announced twice.
+func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
+	loc := loadLocation(t.Timezone)
+	st := t.State
+	var events []store.Event
+
+	// Occurrences whose successor has already come round are missed (if
+	// announced) or passed over (if the server was down); jump to the
+	// latest one that is due.
+	if next, ok := t.Rule.Next(*st.DueAt, loc); ok && !next.After(now) {
+		if st.NotifiedAt != nil {
+			events = append(events, store.Event{Kind: store.EventMissed, DueAt: st.DueAt, At: now})
+		}
+		due := next
+		for range 10000 {
+			n, ok := t.Rule.Next(due, loc)
+			if !ok || n.After(now) {
+				break
+			}
+			due = n
+		}
+		st = store.TaskState{DueAt: &due}
+	}
+
+	kind := ""
+	switch {
+	case st.NotifiedAt == nil && !st.DueAt.After(now):
+		kind = store.EventNotified
+		st.NotifiedAt, st.LastNotifiedAt, st.RemindersSent = &now, &now, 0
+	case st.NotifiedAt != nil && st.RemindersSent < t.ReminderMax &&
+		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalHours)*time.Hour)):
+		kind = store.EventReminded
+		st.LastNotifiedAt = &now
+		st.RemindersSent++
+	}
+	if kind == "" && len(events) == 0 {
+		return nil
+	}
+	if err := s.Store.SetTaskState(t.ID, t.State, st, now, events...); err != nil {
+		return err
+	}
+	if kind == "" {
+		return nil
+	}
+	note := s.announce(ctx, t, *st.DueAt, kind == store.EventReminded, st.RemindersSent)
+	return s.Store.AddEvent(store.Event{TaskID: t.ID, Kind: kind, DueAt: st.DueAt, Note: note, At: now})
+}
+
+// Recipients returns who is notified about t: its assignee, else its
+// whole family when shared, else its owner.
+func (s *Service) Recipients(t store.Task) ([]store.User, error) {
+	if t.AssigneeID != nil {
+		u, err := s.Store.User(*t.AssigneeID)
+		if err != nil || u.Disabled {
+			return nil, err
+		}
+		return []store.User{u}, nil
+	}
+	if t.FamilyID != nil {
+		return s.Store.FamilyMembers(*t.FamilyID)
+	}
+	u, err := s.Store.User(t.OwnerID)
+	if err != nil || u.Disabled {
+		return nil, err
+	}
+	return []store.User{u}, nil
+}
+
+// announce notifies t's recipients and returns the history note.
+func (s *Service) announce(ctx context.Context, t store.Task, due time.Time, reminder bool, n int) string {
+	users, err := s.Recipients(t)
+	if err != nil {
+		s.Log.Printf("reminders: task %d recipients: %v", t.ID, err)
+		return "couldn't find recipients"
+	}
+	if len(users) == 0 {
+		return "nobody to notify"
+	}
+	m := notify.Message{Title: t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+	when := due.In(loadLocation(t.Timezone)).Format("Mon Jan 2, 3:04 PM")
+	if reminder {
+		m.Title = "Reminder: " + t.Title
+		m.Body = fmt.Sprintf("Still not done (due %s). Reminder %d of %d.", when, n, t.ReminderMax)
+	} else {
+		m.Body = "Due " + when + "."
+	}
+	if t.AssigneeName != "" && t.FamilyID != nil {
+		m.Body += " Assigned to " + t.AssigneeName + "."
+	}
+	if t.Notes != "" {
+		m.Body += "\n\n" + t.Notes
+	}
+	return s.Notify.Send(ctx, users, m)
+}
+
+// TaskURL is the website address of a task.
+func (s *Service) TaskURL(id int64) string {
+	return fmt.Sprintf("%s/tasks/%d", strings.TrimRight(s.BaseURL, "/"), id)
+}
+
+// SendTest sends u a test notification on every channel they have on.
+func (s *Service) SendTest(ctx context.Context, u store.User) string {
+	return s.Notify.Send(ctx, []store.User{u}, notify.Message{
+		Title: "Timewheel test", Body: "Notifications are working.", URL: strings.TrimRight(s.BaseURL, "/") + "/account"})
+}
+
+// ---- display ----
+
+// Status says where a task stands at now, for display: "paused",
+// "finished" (a one-time task done), "due" (announced, waiting),
+// "overdue" (due but not yet announced, for the moment before the loop
+// runs) or "upcoming".
+func Status(t store.Task, now time.Time) string {
+	switch {
+	case t.State.Paused:
+		return "paused"
+	case t.State.DueAt == nil:
+		return "finished"
+	case t.State.NotifiedAt != nil:
+		return "due"
+	case !t.State.DueAt.After(now):
+		return "overdue"
+	}
+	return "upcoming"
+}

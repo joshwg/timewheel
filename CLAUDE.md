@@ -1,0 +1,27 @@
+# Timewheel: notes for Claude
+
+These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
+
+## Layout
+
+- `server/` is one Go module (`timewheel`). The binary is `cmd/timewheel`. The packages are under `internal/`:
+  - `config`: every limit and tunable, in one place. Fixed rules are `const`s in `limits.go`. Operational settings are `var`s that `settings.go` overrides from `TIMEWHEEL_*` env vars, checking ranges. A new setting gets an entry there and a line in `deploy/timewheel.env.example`.
+  - `schedule`: recurrence math only, with no database
+  - `store`: SQLite schema, migrations and queries
+  - `auth`: passwords, throttling, web sessions, device tokens, and profile validation
+  - `tasks`: task rules (access, input, complete/skip/pause) and the reminder loop. The website and the API both call it.
+  - `notify`: Expo push, Resend email, and a log-only fallback
+  - `web`: website pages, with templates and static files embedded
+  - `api`: the app's JSON API, mounted on the website's mux
+- `app/` is Expo SDK 57. **Read the v57 docs** before using an Expo API. Check the installed `.d.ts` files, and run `npx tsc --noEmit`, `npx expo export` and `npx expo-doctor`.
+
+## Rules
+
+- **Schema changes:** add a new entry to `migrations` in `store/store.go`. Never edit one that has shipped.
+- **Data location:** data and secrets must never sit under the server's directory or be reachable from the web.
+  - Deploy paths: binary in /var/lib/timewheel/server (root-owned), data in /var/lib/timewheel/data (the only path the service may write), secrets in /etc/timewheel.
+  - Development: `./data`.
+  - `main.go` refuses a data directory that overlaps the binary's directory.
+- **Task rules belong in `internal/tasks`,** not in the web or api handlers, so the website and the app behave the same.
+- **API changes:** keep `app/src/api.ts` types in step with `internal/api` JSON (`TaskJSON`, `tasks.Input`).
+- **Tests:** `./test.sh`. The HTTP test in `internal/api/http_test.go` runs the whole website and API against a fake Expo push server.

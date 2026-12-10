@@ -1,0 +1,161 @@
+// Package config holds every limit and tunable of the server in one place.
+// Each name starts with the area that owns it (Session…, Device…, Login…,
+// Password…, Username…, Task…, Reminder…, HTTP…).
+//
+// The constants are fixed rules (field lengths, hashing) that the app and
+// the stored data depend on. The variables are operational settings: they
+// hold the defaults below until Load (settings.go) overrides them from
+// TIMEWHEEL_* environment variables at startup, and are read-only after
+// that.
+package config
+
+import "time"
+
+// ---- web sessions (browser cookies) ----
+
+var (
+	// SessionIdle is how long a web session lasts without a request; each
+	// request moves its end this far ahead (up to SessionMaxAge).
+	// TIMEWHEEL_SESSION_IDLE.
+	SessionIdle = 2 * time.Hour
+
+	// SessionMaxAge is the most a web session lasts however busy it is.
+	// TIMEWHEEL_SESSION_MAX_AGE.
+	SessionMaxAge = 7 * 24 * time.Hour
+
+	// CleanupEvery is how often expired sessions, stale devices and old
+	// login attempts are deleted. TIMEWHEEL_CLEANUP_EVERY.
+	CleanupEvery = 10 * time.Minute
+)
+
+const (
+	// TokenBytes is the number of random bytes in a session or device
+	// token (256 bits). The database keeps only the token's SHA-256.
+	TokenBytes = 32
+)
+
+// ---- app devices (bearer tokens) ----
+
+var (
+	// DeviceIdleExpiry is how long an app device token survives without
+	// being used. Phones that haven't opened the app in this long log in
+	// again with their password. TIMEWHEEL_DEVICE_IDLE_EXPIRY.
+	DeviceIdleExpiry = 180 * 24 * time.Hour
+)
+
+const (
+	// DeviceNameMaxLength is the most characters a device name may have.
+	DeviceNameMaxLength = 80
+)
+
+// ---- login throttling (per username) ----
+
+var (
+	// LoginSoftAttempts failed logins within LoginSoftWindow make the
+	// next one wait until LoginSoftWindow has passed since the last.
+	// TIMEWHEEL_LOGIN_SOFT_ATTEMPTS, TIMEWHEEL_LOGIN_SOFT_WINDOW.
+	LoginSoftAttempts = 3
+	LoginSoftWindow   = 30 * time.Second
+
+	// LoginHardAttempts failed logins within LoginHardWindow make the
+	// next one wait until LoginHardWindow has passed since the last.
+	// TIMEWHEEL_LOGIN_HARD_ATTEMPTS, TIMEWHEEL_LOGIN_HARD_WINDOW.
+	LoginHardAttempts = 6
+	LoginHardWindow   = 5 * time.Minute
+
+	// LoginAttemptRetention is how long login attempts are kept.
+	// TIMEWHEEL_LOGIN_ATTEMPT_RETENTION.
+	LoginAttemptRetention = 7 * 24 * time.Hour
+)
+
+// ---- credentials and profile ----
+
+const (
+	// PasswordMinLength is the fewest characters a password may have.
+	PasswordMinLength = 10
+
+	// PasswordMaxBytes is the most bytes a password may have: bcrypt
+	// ignores everything past 72, so longer ones are refused.
+	PasswordMaxBytes = 72
+
+	// PasswordHashCost is the bcrypt cost of stored password hashes.
+	PasswordHashCost = 12
+
+	// UsernameMaxLength is the most characters a username may have.
+	UsernameMaxLength = 40
+
+	// DisplayNameMaxLength is the most characters a display name may have.
+	DisplayNameMaxLength = 60
+
+	// FamilyNameMaxLength is the most characters a family name may have.
+	FamilyNameMaxLength = 60
+
+	// EmailMaxLength is the most characters an email address may have.
+	EmailMaxLength = 254
+)
+
+// ---- tasks ----
+
+const (
+	// TaskTitleMaxLength and TaskNotesMaxLength cap a task's text.
+	TaskTitleMaxLength = 120
+	TaskNotesMaxLength = 2000
+
+	// TaskRepeatEveryMax is the largest "every N days/weeks/months/years".
+	TaskRepeatEveryMax = 100
+
+	// TaskEventNoteMaxLength caps the note on a completion or skip.
+	TaskEventNoteMaxLength = 500
+
+	// TaskHistoryShown is how many events a task's page shows.
+	TaskHistoryShown = 50
+)
+
+var (
+	// TaskEventRetention is how long task history is kept.
+	// TIMEWHEEL_TASK_EVENT_RETENTION.
+	TaskEventRetention = 3 * 365 * 24 * time.Hour
+)
+
+// ---- reminders ----
+
+const (
+	// ReminderMaxCount is the most follow-up reminders one occurrence may
+	// get after its first notification.
+	ReminderMaxCount = 10
+
+	// ReminderMinIntervalHours and ReminderMaxIntervalHours bound the time
+	// between follow-up reminders.
+	ReminderMinIntervalHours = 1
+	ReminderMaxIntervalHours = 168
+)
+
+var (
+	// ReminderTick is how often the reminder loop looks for due tasks.
+	// TIMEWHEEL_REMINDER_TICK.
+	ReminderTick = 30 * time.Second
+
+	// NotifySendTimeout bounds one call to a push or email provider.
+	// TIMEWHEEL_NOTIFY_SEND_TIMEOUT.
+	NotifySendTimeout = 15 * time.Second
+)
+
+// ---- HTTP and database ----
+
+var (
+	// TIMEWHEEL_HTTP_READ_HEADER_TIMEOUT, TIMEWHEEL_HTTP_READ_TIMEOUT,
+	// TIMEWHEEL_HTTP_WRITE_TIMEOUT, TIMEWHEEL_HTTP_IDLE_TIMEOUT.
+	HTTPReadHeaderTimeout = 10 * time.Second
+	HTTPReadTimeout       = 30 * time.Second
+	HTTPWriteTimeout      = 60 * time.Second
+	HTTPIdleTimeout       = 120 * time.Second
+
+	// DBBusyTimeout is how long SQLite waits on a locked database.
+	// TIMEWHEEL_DB_BUSY_TIMEOUT.
+	DBBusyTimeout = 5 * time.Second
+)
+
+const (
+	// HTTPMaxBody caps form and JSON request bodies.
+	HTTPMaxBody = 64 << 10
+)

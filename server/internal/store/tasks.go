@@ -1,0 +1,293 @@
+// Tasks and their history.
+
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+
+	"timewheel/internal/schedule"
+)
+
+// ErrConflict is returned by SetTaskState when the task changed since it
+// was read (the reminder loop and a user acting at the same moment).
+var ErrConflict = errors.New("the task changed meanwhile; try again")
+
+// Task is a recurring reminder.
+type Task struct {
+	ID         int64
+	OwnerID    int64
+	FamilyID   *int64 // set: shared with that family
+	AssigneeID *int64 // set: only this person is notified
+	Title      string
+	Notes      string
+	Rule       schedule.Rule
+	Timezone   string
+	// ReminderMax is how many follow-up reminders an occurrence gets if it
+	// isn't done, ReminderIntervalHours apart.
+	ReminderMax           int
+	ReminderIntervalHours int
+	State                 TaskState
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+
+	// Joined for display.
+	OwnerName    string
+	AssigneeName string
+	FamilyName   string
+}
+
+// TaskState is the part of a task the reminder loop and the Done/Skip
+// buttons change.
+type TaskState struct {
+	Paused bool
+	// DueAt is the current occurrence; nil when there is none left (a
+	// one-time task that is done).
+	DueAt *time.Time
+	// NotifiedAt is when the current occurrence was first announced; nil
+	// while it is still upcoming.
+	NotifiedAt *time.Time
+	// RemindersSent counts the follow-ups sent for the current occurrence.
+	RemindersSent  int
+	LastNotifiedAt *time.Time
+}
+
+// Pending reports whether the current occurrence has been announced and is
+// waiting to be done.
+func (st TaskState) Pending() bool { return st.DueAt != nil && st.NotifiedAt != nil }
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.UnixMilli() == b.UnixMilli()
+}
+
+// Equal reports whether two states are the same as stored.
+func (st TaskState) Equal(o TaskState) bool {
+	return st.Paused == o.Paused && st.RemindersSent == o.RemindersSent &&
+		sameTime(st.DueAt, o.DueAt) && sameTime(st.NotifiedAt, o.NotifiedAt) && sameTime(st.LastNotifiedAt, o.LastNotifiedAt)
+}
+
+const taskCols = `t.id, t.owner_id, t.family_id, t.assignee_id, t.title, t.notes,
+	t.repeat, t.every, t.weekdays, t.month_day, t.month, t.time_of_day, t.start_date, t.timezone,
+	t.reminder_max, t.reminder_interval_hours, t.paused, t.due_at, t.notified_at, t.reminders_sent, t.last_notified_at,
+	t.created_at, t.updated_at,
+	COALESCE(NULLIF(o.display_name, ''), o.username), COALESCE(NULLIF(a.display_name, ''), a.username, ''), COALESCE(f.name, '')`
+
+const taskFrom = ` FROM tasks t JOIN users o ON o.id = t.owner_id
+	LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN families f ON f.id = t.family_id `
+
+func scanTask(row scanner) (Task, error) {
+	var t Task
+	var family, assignee, due, notified, last sql.NullInt64
+	var repeat, start string
+	var month, created, updated int64
+	err := row.Scan(&t.ID, &t.OwnerID, &family, &assignee, &t.Title, &t.Notes,
+		&repeat, &t.Rule.Every, &t.Rule.Weekdays, &t.Rule.MonthDay, &month, &t.Rule.TimeOfDay, &start, &t.Timezone,
+		&t.ReminderMax, &t.ReminderIntervalHours, &t.State.Paused, &due, &notified, &t.State.RemindersSent, &last,
+		&created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
+	if err != nil {
+		return Task{}, notFound(err)
+	}
+	t.FamilyID, t.AssigneeID = idFromNull(family), idFromNull(assignee)
+	t.Rule.Repeat, t.Rule.Month = schedule.Repeat(repeat), time.Month(month)
+	if t.Rule.Start, err = schedule.ParseDate(start); err != nil {
+		return Task{}, err
+	}
+	t.State.DueAt, t.State.NotifiedAt, t.State.LastNotifiedAt = fromNull(due), fromNull(notified), fromNull(last)
+	t.CreatedAt, t.UpdatedAt = fromMS(created), fromMS(updated)
+	return t, nil
+}
+
+func (s *Store) queryTasks(query string, args ...any) ([]Task, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Task returns the task with this id.
+func (s *Store) Task(id int64) (Task, error) {
+	return scanTask(s.db.QueryRow("SELECT "+taskCols+taskFrom+"WHERE t.id = ?", id))
+}
+
+// VisibleTasks returns the tasks a user can see: their own and their
+// family's, soonest first, with paused and finished ones last.
+func (s *Store) VisibleTasks(u User) ([]Task, error) {
+	return s.queryTasks("SELECT "+taskCols+taskFrom+`WHERE t.owner_id = ? OR (t.family_id IS NOT NULL AND t.family_id = ?)
+		ORDER BY t.paused, t.due_at IS NULL, t.due_at, t.title`, u.ID, idPtr(u.FamilyID))
+}
+
+// ActiveTasks returns the tasks the reminder loop must look at: not
+// paused, and either announced and waiting or due by now.
+func (s *Store) ActiveTasks(now time.Time) ([]Task, error) {
+	return s.queryTasks("SELECT "+taskCols+taskFrom+`WHERE t.paused = 0 AND t.due_at IS NOT NULL
+		AND (t.notified_at IS NOT NULL OR t.due_at <= ?) ORDER BY t.due_at`, ms(now))
+}
+
+// Event is one line of a task's history.
+type Event struct {
+	ID       int64
+	TaskID   int64
+	UserID   *int64
+	UserName string
+	Kind     string
+	DueAt    *time.Time
+	Note     string
+	At       time.Time
+}
+
+// Event kinds.
+const (
+	EventCreated   = "created"
+	EventEdited    = "edited"
+	EventNotified  = "notified"
+	EventReminded  = "reminded"
+	EventCompleted = "completed"
+	EventSkipped   = "skipped"
+	EventMissed    = "missed"
+	EventPaused    = "paused"
+	EventResumed   = "resumed"
+)
+
+func addEvent(tx *sql.Tx, e Event) error {
+	_, err := tx.Exec("INSERT INTO task_events (task_id, user_id, kind, due_at, note, at) VALUES (?, ?, ?, ?, ?, ?)",
+		e.TaskID, idPtr(e.UserID), e.Kind, msPtr(e.DueAt), e.Note, ms(e.At))
+	return err
+}
+
+// AddEvent adds one line to a task's history.
+func (s *Store) AddEvent(e Event) error {
+	return s.tx(func(tx *sql.Tx) error { return addEvent(tx, e) })
+}
+
+// CreateTask adds a task with its first state and a "created" event.
+func (s *Store) CreateTask(t Task, by int64, now time.Time) (int64, error) {
+	var id int64
+	err := s.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO tasks (owner_id, family_id, assignee_id, title, notes, repeat, every, weekdays, month_day,
+			month, time_of_day, start_date, timezone, reminder_max, reminder_interval_hours, paused, due_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.OwnerID, idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
+			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
+			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), ms(now), ms(now))
+		if err != nil {
+			return err
+		}
+		if id, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		return addEvent(tx, Event{TaskID: id, UserID: &by, Kind: EventCreated, At: now})
+	})
+	return id, err
+}
+
+// UpdateTask saves an edited task: its fields and a fresh state (an edit
+// restarts the current occurrence), with an "edited" event.
+func (s *Store) UpdateTask(t Task, by int64, now time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		err := affected(tx.Exec(`UPDATE tasks SET family_id = ?, assignee_id = ?, title = ?, notes = ?, repeat = ?, every = ?,
+			weekdays = ?, month_day = ?, month = ?, time_of_day = ?, start_date = ?, timezone = ?, reminder_max = ?,
+			reminder_interval_hours = ?, paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
+			updated_at = ? WHERE id = ?`,
+			idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
+			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
+			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), msPtr(t.State.NotifiedAt),
+			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), ms(now), t.ID))
+		if err != nil {
+			return err
+		}
+		return addEvent(tx, Event{TaskID: t.ID, UserID: &by, Kind: EventEdited, At: now})
+	})
+}
+
+// SetTaskState changes a task's state from old to new, adding events, but
+// only if its state is still old; otherwise it returns ErrConflict.
+func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events ...Event) error {
+	return s.tx(func(tx *sql.Tx) error {
+		t, err := scanTask(tx.QueryRow("SELECT "+taskCols+taskFrom+"WHERE t.id = ?", id))
+		if err != nil {
+			return err
+		}
+		if !t.State.Equal(old) {
+			return ErrConflict
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
+			updated_at = ? WHERE id = ?`, new.Paused, msPtr(new.DueAt), msPtr(new.NotifiedAt), new.RemindersSent,
+			msPtr(new.LastNotifiedAt), ms(now), id); err != nil {
+			return err
+		}
+		for _, e := range events {
+			e.TaskID = id
+			if err := addEvent(tx, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// DeleteTask deletes a task and its history.
+func (s *Store) DeleteTask(id int64) error {
+	return affected(s.db.Exec("DELETE FROM tasks WHERE id = ?", id))
+}
+
+// Events returns a task's latest events, newest first.
+func (s *Store) Events(taskID int64, limit int) ([]Event, error) {
+	rows, err := s.db.Query(`SELECT e.id, e.task_id, e.user_id, COALESCE(NULLIF(u.display_name, ''), u.username, ''),
+		e.kind, e.due_at, e.note, e.at FROM task_events e LEFT JOIN users u ON u.id = e.user_id
+		WHERE e.task_id = ? ORDER BY e.at DESC, e.id DESC LIMIT ?`, taskID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var user, due sql.NullInt64
+		var at int64
+		if err := rows.Scan(&e.ID, &e.TaskID, &user, &e.UserName, &e.Kind, &due, &e.Note, &at); err != nil {
+			return nil, err
+		}
+		e.UserID, e.DueAt, e.At = idFromNull(user), fromNull(due), fromMS(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// TaskCountsByOwner returns how many tasks each user owns, by user id.
+func (s *Store) TaskCountsByOwner() (map[int64]int, error) {
+	rows, err := s.db.Query("SELECT owner_id, COUNT(*) FROM tasks GROUP BY owner_id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// Ping checks the database answers (for the health check).
+func (s *Store) Ping() error {
+	var one int
+	return s.db.QueryRow("SELECT 1").Scan(&one)
+}

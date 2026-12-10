@@ -1,0 +1,156 @@
+// Small shared building blocks for the screens.
+import React from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  type TextInputProps,
+  View,
+  type ViewStyle,
+} from 'react-native';
+
+import { type Theme, useTheme } from './theme';
+
+type ButtonProps = {
+  title: string;
+  onPress: () => void;
+  kind?: 'primary' | 'ghost' | 'danger';
+  disabled?: boolean;
+  busy?: boolean;
+  small?: boolean;
+  style?: ViewStyle;
+};
+
+export function Button({ title, onPress, kind = 'primary', disabled, busy, small, style }: ButtonProps) {
+  const t = useTheme();
+  const bg = kind === 'primary' ? t.accent : kind === 'danger' ? t.err : 'transparent';
+  const fg = kind === 'ghost' ? t.accent : kind === 'danger' ? '#FFFFFF' : t.onAccent;
+  const border = kind === 'danger' ? t.err : t.accent;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      disabled={disabled || busy}
+      style={({ pressed }) => [
+        styles.button,
+        small && styles.small,
+        { backgroundColor: bg, borderColor: border, opacity: disabled ? 0.5 : pressed ? 0.75 : 1 },
+        style,
+      ]}
+    >
+      {busy ? <ActivityIndicator color={fg} /> : <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>}
+    </Pressable>
+  );
+}
+
+export function Field({ label, hint, ...props }: TextInputProps & { label: string; hint?: string }) {
+  const t = useTheme();
+  return (
+    <View style={styles.field}>
+      <Text style={[styles.label, { color: t.fg }]}>{label}</Text>
+      <TextInput
+        placeholderTextColor={t.muted}
+        {...props}
+        style={[styles.input, { color: t.fg, backgroundColor: t.bg, borderColor: t.line }, props.style]}
+      />
+      {hint ? <Text style={[styles.hint, { color: t.muted }]}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+export function Label({ children }: { children: React.ReactNode }) {
+  const t = useTheme();
+  return <Text style={[styles.label, { color: t.fg }]}>{children}</Text>;
+}
+
+export function Hint({ children, style }: { children: React.ReactNode; style?: object }) {
+  const t = useTheme();
+  return <Text style={[styles.hint, { color: t.muted }, style]}>{children}</Text>;
+}
+
+export function ErrorText({ children }: { children: React.ReactNode }) {
+  const t = useTheme();
+  if (!children) return null;
+  return <Text style={[styles.error, { color: t.err, backgroundColor: t.errTint }]}>{children}</Text>;
+}
+
+export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+  const t = useTheme();
+  return <View style={[styles.card, { backgroundColor: t.card, borderColor: t.line }, style]}>{children}</View>;
+}
+
+// Chip is a toggle pill (weekdays, repeat kinds).
+export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: on }}
+      onPress={onPress}
+      style={[styles.chip, { borderColor: on ? t.accent : t.line, backgroundColor: on ? t.accentTint : 'transparent' }]}
+    >
+      <Text style={{ color: on ? t.accent : t.fg, fontWeight: on ? '600' : '400' }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+// Header is a screen's title bar, with an optional back button and action.
+export function Header({
+  title,
+  onBack,
+  right,
+}: {
+  title: string;
+  onBack?: () => void;
+  right?: React.ReactNode;
+}) {
+  const t = useTheme();
+  return (
+    <View style={[styles.header, { borderColor: t.line, backgroundColor: t.card }]}>
+      {onBack ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={12} style={styles.back}>
+          <Text style={{ color: t.accent, fontSize: 17 }}>‹ Back</Text>
+        </Pressable>
+      ) : null}
+      <Text style={[styles.headerTitle, { color: t.fg }]} numberOfLines={1}>
+        {title}
+      </Text>
+      <View style={styles.headerRight}>{right}</View>
+    </View>
+  );
+}
+
+export const statusColor = (t: Theme, status: string) =>
+  status === 'due' || status === 'overdue' ? t.due : status === 'paused' || status === 'finished' ? t.paused : t.accent;
+
+const styles = StyleSheet.create({
+  button: {
+    minHeight: 44,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  small: { minHeight: 34, paddingHorizontal: 12 },
+  buttonText: { fontSize: 16, fontWeight: '600' },
+  field: { marginBottom: 14 },
+  label: { fontSize: 15, fontWeight: '500', marginBottom: 5 },
+  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+  hint: { fontSize: 13, marginTop: 4 },
+  error: { padding: 10, borderRadius: 8, marginBottom: 12, overflow: 'hidden' },
+  card: { borderWidth: 1, borderRadius: 12, padding: 16, marginBottom: 14 },
+  chip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7, marginRight: 6, marginBottom: 6 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    paddingHorizontal: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  back: { paddingRight: 10 },
+  headerTitle: { flex: 1, fontSize: 18, fontWeight: '700' },
+  headerRight: { flexDirection: 'row', alignItems: 'center' },
+});

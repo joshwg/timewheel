@@ -1,0 +1,48 @@
+{{define "row"}}
+<li class="task {{status .T .Now}}">
+  <a class="task-main" href="/tasks/{{.T.ID}}">
+    <span class="title">{{.T.Title}}</span>
+    <span class="meta">{{describe .T}}{{if .T.FamilyID}} · <span class="badge">{{if .T.AssigneeName}}{{.T.AssigneeName}}{{else}}Family{{end}}</span>{{end}}</span>
+  </a>
+  <span class="when">
+    {{$s := status .T .Now}}
+    {{if eq $s "paused"}}Paused{{else if eq $s "finished"}}Finished{{else}}
+    <time title="{{when .T.State.DueAt .T.Timezone}}">{{relative .T.State.DueAt}}</time>
+    <small>{{when .T.State.DueAt .T.Timezone}}</small>{{end}}
+  </span>
+  {{if .T.State.DueAt}}{{if not .T.State.Paused}}
+  <span class="task-actions">
+    <form method="post" action="/tasks/{{.T.ID}}/complete"><input type="hidden" name="back" value="list">
+      <button title="Mark this occurrence done">Done</button></form>
+    {{if .T.State.NotifiedAt}}<form method="post" action="/tasks/{{.T.ID}}/skip"><input type="hidden" name="back" value="list">
+      <button class="ghost" title="Skip this occurrence">Skip</button></form>{{end}}
+  </span>
+  {{end}}{{end}}
+</li>
+{{end}}
+
+{{define "content"}}
+<div class="page-head">
+  <h1>Tasks</h1>
+  <a class="button" href="/tasks/new">+ New task</a>
+</div>
+{{$now := .Now}}
+{{if .Data.Due}}
+<section>
+  <h2 class="section-due">Due now</h2>
+  <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now)}}{{end}}</ul>
+</section>
+{{end}}
+<section>
+  <h2>Upcoming</h2>
+  {{if .Data.Upcoming}}
+  <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now)}}{{end}}</ul>
+  {{else}}<p class="hint">Nothing scheduled. <a href="/tasks/new">Create a task</a> to get reminders.</p>{{end}}
+</section>
+{{if .Data.Inactive}}
+<section>
+  <h2>Paused and finished</h2>
+  <ul class="tasks">{{range .Data.Inactive}}{{template "row" (row . $now)}}{{end}}</ul>
+</section>
+{{end}}
+{{end}}

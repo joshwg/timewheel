@@ -1,3 +1,12 @@
+# build output and local data: never commit
+/bin/
+/data/
+/dist/
+.env
+*.db
+*.db-wal
+*.db-shm
+
+# old binaries from the first version
 /timewheel
-/timewheel.db
 /timewheel.exe

@@ -1,0 +1,44 @@
+{{define "content"}}
+{{$u := .Data.Edit}}
+<p class="crumbs"><a href="/admin/users">← Users</a></p>
+<h1>{{$u.Name}} <small class="hint">{{$u.Username}}</small>{{if $u.Disabled}} <span class="pill paused">disabled</span>{{end}}</h1>
+<div class="grid2">
+<section class="card">
+  <h2>Details</h2>
+  <form method="post" action="/admin/users/{{$u.ID}}">
+    <label>Name <input name="display_name" value="{{$u.DisplayName}}" maxlength="60"></label>
+    <label>Email <input name="email" type="email" value="{{$u.Email}}" maxlength="254"></label>
+    <label>Family
+      <select name="family">
+        <option value="0">No family</option>
+        {{range .Data.Families}}<option value="{{.ID}}"{{if idEq $u.FamilyID .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label class="inline"><input type="checkbox" name="admin" value="1"{{if $u.IsAdmin}} checked{{end}}> Administrator</label>
+    <label class="inline"><input type="checkbox" name="disabled" value="1"{{if $u.Disabled}} checked{{end}}> Disabled (can't log in; gets no notifications)</label>
+    <button>Save</button>
+  </form>
+  <p class="hint">Time zone: {{$u.Timezone}} · Created {{date $u.CreatedAt}} · Owns {{.Data.Tasks}} task(s).
+  Moving someone to another family leaves their shared tasks with the old one.</p>
+</section>
+<section class="card">
+  <h2>Set password</h2>
+  <form method="post" action="/admin/users/{{$u.ID}}/password">
+    <label>New password <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+    <button>Set password</button>
+  </form>
+  <p class="hint">Signs the user out of every browser and phone.</p>
+  <h2>Phones</h2>
+  {{if .Data.Devices}}
+  <ul class="plain">{{range .Data.Devices}}<li>{{.Name}} <small class="hint">{{.Platform}}, last used {{relative (ptr .LastSeenAt)}}</small></li>{{end}}</ul>
+  {{else}}<p class="hint">None.</p>{{end}}
+  {{if ne $u.ID .User.ID}}
+  <h2>Delete</h2>
+  <form method="post" action="/admin/users/{{$u.ID}}/delete" data-confirm="Delete {{$u.Name}} and the tasks they own? This can't be undone.">
+    <button class="danger">Delete user</button>
+  </form>
+  <p class="hint">Deletes the tasks they own, including shared ones. To keep those, disable the user instead.</p>
+  {{end}}
+</section>
+</div>
+{{end}}

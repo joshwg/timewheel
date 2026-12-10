@@ -1,0 +1,17 @@
+{{define "content"}}
+<section class="card">
+  <h1>Health</h1>
+  <dl class="facts">
+    <dt>Status</dt>
+    <dd>{{if .Data.OK}}<span class="ok-text">OK</span>{{else}}<span class="err-text">Database unavailable</span>{{end}}</dd>
+    <dt>Version</dt>
+    <dd><code>{{.Data.Version}}</code></dd>
+    <dt>Started</dt>
+    <dd>{{.Data.Started.UTC.Format "2006-01-02 15:04:05 UTC"}}</dd>
+    <dt>Uptime</dt>
+    <dd>{{.Data.Uptime}}</dd>
+    <dt>Server time</dt>
+    <dd>{{.Now.UTC.Format "2006-01-02 15:04:05 UTC"}}</dd>
+  </dl>
+</section>
+{{end}}

@@ -1,0 +1,259 @@
+package web
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"timewheel/internal/config"
+	"timewheel/internal/store"
+	"timewheel/internal/tasks"
+)
+
+// ---- home: the task list ----
+
+type homeData struct {
+	Due      []store.Task // announced or overdue
+	Upcoming []store.Task
+	Inactive []store.Task // paused or finished
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	list, err := s.cfg.Store.VisibleTasks(currentUser(r))
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	var d homeData
+	now := time.Now()
+	for _, t := range list {
+		switch tasks.Status(t, now) {
+		case "due", "overdue":
+			d.Due = append(d.Due, t)
+		case "upcoming":
+			d.Upcoming = append(d.Upcoming, t)
+		default:
+			d.Inactive = append(d.Inactive, t)
+		}
+	}
+	s.render(w, r, http.StatusOK, "home", page{Title: "Tasks", Data: d})
+}
+
+// ---- one task ----
+
+type taskData struct {
+	Task   store.Task
+	Events []store.Event
+}
+
+// loadTask finds the {id} task the user may see, answering 404 otherwise.
+func (s *Server) loadTask(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return store.Task{}, false
+	}
+	t, err := s.cfg.Tasks.Get(currentUser(r), id)
+	if errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return store.Task{}, false
+	} else if err != nil {
+		s.serverError(w, err)
+		return store.Task{}, false
+	}
+	return t, true
+}
+
+func (s *Server) taskPage(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	events, err := s.cfg.Store.Events(t.ID, config.TaskHistoryShown)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "task", page{Title: t.Title, Nav: "home", Data: taskData{Task: t, Events: events}})
+}
+
+// ---- the task form ----
+
+type formData struct {
+	ID        int64 // 0 for a new task
+	In        tasks.Input
+	Members   []store.User // the family, for "assign to"
+	InFamily  bool
+	Timezones []string
+	// OwnerOnly is set when editing someone else's shared task: it can't be
+	// made private.
+	OwnerOnly bool
+}
+
+func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, d formData, errMsg string) {
+	u := currentUser(r)
+	d.InFamily, d.Timezones = u.FamilyID != nil, Timezones
+	if u.FamilyID != nil {
+		var err error
+		if d.Members, err = s.cfg.Store.FamilyMembers(*u.FamilyID); err != nil {
+			s.serverError(w, err)
+			return
+		}
+	}
+	title := "New task"
+	if d.ID != 0 {
+		title = "Edit task"
+	}
+	s.render(w, r, status, "task_form", page{Title: title, Nav: "new", Err: errMsg, Data: d})
+}
+
+func (s *Server) newTaskPage(w http.ResponseWriter, r *http.Request) {
+	s.renderForm(w, r, http.StatusOK, formData{In: tasks.DefaultInput(currentUser(r), time.Now())}, "")
+}
+
+func (s *Server) editTaskPage(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	u := currentUser(r)
+	s.renderForm(w, r, http.StatusOK, formData{ID: t.ID, In: tasks.InputFor(t), OwnerOnly: t.OwnerID != u.ID}, "")
+}
+
+// readInput reads the task form.
+func readInput(r *http.Request) tasks.Input {
+	num := func(name string) int {
+		n, _ := strconv.Atoi(strings.TrimSpace(r.PostFormValue(name)))
+		return n
+	}
+	in := tasks.Input{
+		Title:       r.PostFormValue("title"),
+		Notes:       r.PostFormValue("notes"),
+		Repeat:      r.PostFormValue("repeat"),
+		Every:       num("every"),
+		MonthDay:    num("month_day"),
+		Month:       num("month"),
+		Time:        r.PostFormValue("time"),
+		Start:       r.PostFormValue("start"),
+		Timezone:    r.PostFormValue("timezone"),
+		Shared:      r.PostFormValue("shared") == "1",
+		ReminderMax: num("reminder_max"),
+		ReminderHrs: num("reminder_hours"),
+		Paused:      r.PostFormValue("paused") == "1",
+	}
+	in.AssigneeID, _ = strconv.ParseInt(r.PostFormValue("assignee"), 10, 64)
+	for _, v := range r.PostForm["weekday"] {
+		if d, err := strconv.Atoi(v); err == nil {
+			in.Weekdays = append(in.Weekdays, d)
+		}
+	}
+	return in
+}
+
+// formError shows the form again with the user's input when err is
+// theirs to fix, and reports whether it did.
+func (s *Server) formError(w http.ResponseWriter, r *http.Request, d formData, err error) bool {
+	var inv *tasks.InvalidError
+	if !errors.As(err, &inv) {
+		return false
+	}
+	s.renderForm(w, r, http.StatusBadRequest, d, inv.Msg)
+	return true
+}
+
+func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
+	in := readInput(r)
+	id, err := s.cfg.Tasks.Create(currentUser(r), in)
+	if err != nil {
+		if !s.formError(w, r, formData{In: in}, err) {
+			s.serverError(w, err)
+		}
+		return
+	}
+	redirect(w, r, fmt.Sprintf("/tasks/%d", id), "created")
+}
+
+func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	in := readInput(r)
+	err := s.cfg.Tasks.Update(currentUser(r), t.ID, in)
+	if err != nil {
+		if !s.formError(w, r, formData{ID: t.ID, In: in, OwnerOnly: t.OwnerID != currentUser(r).ID}, err) {
+			s.serverError(w, err)
+		}
+		return
+	}
+	redirect(w, r, fmt.Sprintf("/tasks/%d", t.ID), "saved")
+}
+
+// ---- actions ----
+
+// back is where an action returns to: the page it was posted from (the
+// list or the task), as the form's "back" field says.
+func back(r *http.Request, id int64) string {
+	if r.PostFormValue("back") == "list" {
+		return "/"
+	}
+	return fmt.Sprintf("/tasks/%d", id)
+}
+
+// act runs a task action and returns to the page it came from.
+func (s *Server) act(w http.ResponseWriter, r *http.Request, msg string, fn func(store.User, int64) error) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	err := fn(currentUser(r), t.ID)
+	var inv *tasks.InvalidError
+	switch {
+	case err == nil:
+		redirect(w, r, back(r, t.ID), msg)
+	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrForbidden), errors.Is(err, store.ErrConflict), errors.As(err, &inv):
+		http.Error(w, err.Error(), http.StatusConflict)
+	default:
+		s.serverError(w, err)
+	}
+}
+
+func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "completed", func(u store.User, id int64) error {
+		return s.cfg.Tasks.Complete(u, id, r.PostFormValue("note"))
+	})
+}
+
+func (s *Server) skipTask(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "skipped", func(u store.User, id int64) error {
+		return s.cfg.Tasks.Skip(u, id, r.PostFormValue("note"))
+	})
+}
+
+func (s *Server) pauseTask(w http.ResponseWriter, r *http.Request) {
+	paused := r.PostFormValue("paused") == "1"
+	msg := "resumed"
+	if paused {
+		msg = "paused"
+	}
+	s.act(w, r, msg, func(u store.User, id int64) error { return s.cfg.Tasks.SetPaused(u, id, paused) })
+}
+
+func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	if err := s.cfg.Tasks.Delete(currentUser(r), t.ID); err != nil {
+		if errors.Is(err, tasks.ErrForbidden) {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		s.serverError(w, err)
+		return
+	}
+	redirect(w, r, "/", "deleted")
+}

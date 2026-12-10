@@ -1,0 +1,43 @@
+{{define "content"}}
+<div class="page-head"><h1>Users</h1></div>
+<div class="scroll">
+<table>
+  <thead><tr><th>Name</th><th>Username</th><th>Family</th><th>Email</th><th>Role</th><th class="num">Tasks</th><th>Created</th></tr></thead>
+  <tbody>
+  {{$tasks := .Data.Tasks}}
+  {{range .Data.Users}}
+  <tr{{if .Disabled}} class="disabled"{{end}}>
+    <td><a href="/admin/users/{{.ID}}">{{.Name}}</a></td>
+    <td>{{.Username}}</td>
+    <td>{{with .FamilyName}}{{.}}{{else}}<span class="hint">—</span>{{end}}</td>
+    <td>{{.Email}}</td>
+    <td>{{if .Disabled}}Disabled{{else if .IsAdmin}}Administrator{{else}}User{{end}}</td>
+    <td class="num">{{index $tasks .ID}}</td>
+    <td>{{date .CreatedAt}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+<section class="card narrow">
+  <h2>Add a user</h2>
+  {{$n := .Data.New}}
+  <form method="post" action="/admin/users">
+    <label>Username <input name="username" value="{{$n.Username}}" autocomplete="off" autocapitalize="none" required maxlength="40"
+      pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" title="Letters, digits, '.', '_' and '-', starting with a letter or digit"></label>
+    <label>Name <input name="display_name" value="{{$n.DisplayName}}" maxlength="60" placeholder="e.g. Ann Smith"></label>
+    <label>Email <input name="email" type="email" value="{{$n.Email}}" maxlength="254"></label>
+    <label>Family
+      <select name="family">
+        <option value="0">No family</option>
+        {{range .Data.Families}}<option value="{{.ID}}"{{if eq .ID $n.FamilyID}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    <label>Password <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+    <label class="inline"><input type="checkbox" name="admin" value="1"{{if $n.Admin}} checked{{end}}> Administrator</label>
+    <button>Add user</button>
+  </form>
+  <p class="hint">Usernames ignore case. Give the user their password; they can change it under Account.
+  {{if not .Data.Families}}<a href="/admin/families">Create a family</a> first to group people.{{end}}</p>
+</section>
+{{end}}

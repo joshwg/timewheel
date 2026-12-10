@@ -1,0 +1,61 @@
+# systemd unit for the Timewheel server.
+#
+#   /var/lib/timewheel/             root:root       0755
+#   /var/lib/timewheel/server/      root:root       0755  the binary, pages built in
+#   /var/lib/timewheel/data/        timewheel       0700  the database; created by
+#                                                         systemd (StateDirectory=)
+#   /etc/timewheel/timewheel.env    root:root       0600  settings and secrets
+#
+# The service runs as the timewheel system user, and the only place it can
+# write is the data directory: the rest of the filesystem is read-only to
+# it (ProtectSystem=strict), /tmp, /var/tmp and /dev/shm are empty and
+# read-only, and the binary's directory is root's. systemd reads timewheel.env before
+# starting the process, which then cannot see /etc/timewheel at all.
+# Apache only proxies to 127.0.0.1:7001 and serves no files.
+#
+#   sudo useradd --system --no-create-home --home-dir /var/lib/timewheel/data \
+#     --shell /usr/sbin/nologin timewheel
+#   sudo cp timewheel.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now timewheel
+
+[Unit]
+Description=Timewheel reminder server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=timewheel
+Group=timewheel
+# Creates /var/lib/timewheel/data owned by timewheel, mode 0700; parent
+# directories stay root's. Keep TIMEWHEEL_DATA in timewheel.env pointing here.
+StateDirectory=timewheel/data
+StateDirectoryMode=0700
+EnvironmentFile=/etc/timewheel/timewheel.env
+ExecStart=/var/lib/timewheel/server/timewheel
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the process can write only the data directory.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/tmp:ro /var/tmp:ro /dev/shm:ro
+InaccessiblePaths=/etc/timewheel
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

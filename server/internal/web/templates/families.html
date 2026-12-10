@@ -1,0 +1,31 @@
+{{define "content"}}
+<h1>Families</h1>
+<p class="hint">Members of a family can share tasks with each other and assign them. Add people to a family from their user page.</p>
+{{$members := .Data.Members}}
+{{if .Data.Families}}
+<div class="families">
+{{range .Data.Families}}
+<section class="card">
+  <form method="post" action="/admin/families/{{.ID}}" class="row">
+    <input name="name" value="{{.Name}}" maxlength="60" required aria-label="Family name">
+    <button class="ghost small">Rename</button>
+  </form>
+  <p class="hint">{{.Members}} member(s) · {{.Tasks}} shared task(s)</p>
+  <ul class="members">
+    {{range index $members .ID}}<li><span class="avatar" aria-hidden="true">{{initial .Name}}</span> <a href="/admin/users/{{.ID}}">{{.Name}}</a></li>{{else}}<li class="hint">No members yet.</li>{{end}}
+  </ul>
+  <form method="post" action="/admin/families/{{.ID}}/delete" data-confirm="Delete the {{.Name}} family and its {{.Tasks}} shared task(s)? Its members keep their accounts and private tasks.">
+    <button class="danger small">Delete</button>
+  </form>
+</section>
+{{end}}
+</div>
+{{else}}<p>No families yet.</p>{{end}}
+<section class="card narrow">
+  <h2>New family</h2>
+  <form method="post" action="/admin/families" class="row">
+    <input name="name" value="{{.Data.NewName}}" maxlength="60" required placeholder="e.g. The Smiths" aria-label="Family name">
+    <button>Create</button>
+  </form>
+</section>
+{{end}}

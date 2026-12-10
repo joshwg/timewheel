@@ -1,0 +1,256 @@
+// Package store is the server's SQLite database: families, users, web
+// sessions, app devices, login attempts, tasks and their history. It uses
+// the pure-Go modernc.org/sqlite driver, so the server builds without CGO.
+// Times are stored as Unix milliseconds; a missing time is NULL.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"time"
+
+	_ "modernc.org/sqlite" // registers the "sqlite" driver
+
+	"timewheel/internal/config"
+)
+
+// Errors the store returns for expected conditions.
+var (
+	ErrNotFound      = errors.New("not found")
+	ErrUsernameTaken = errors.New("that username is already taken")
+	ErrFamilyTaken   = errors.New("a family with that name already exists")
+	ErrLastAdmin     = errors.New("can't remove the last administrator")
+)
+
+// Store is an open database.
+type Store struct {
+	db *sql.DB
+}
+
+// migrations are the schema changes in order; the database's user_version
+// is how many of them it has had. Never edit one that has shipped: add a
+// new one.
+var migrations = []string{
+	// 1: the whole first schema.
+	`CREATE TABLE families (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE users (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+		display_name  TEXT    NOT NULL,
+		email         TEXT    NOT NULL DEFAULT '',
+		phone         TEXT    NOT NULL DEFAULT '',
+		sms_opt_in_at INTEGER,
+		password_hash TEXT    NOT NULL,
+		is_admin      INTEGER NOT NULL DEFAULT 0,
+		disabled      INTEGER NOT NULL DEFAULT 0,
+		family_id     INTEGER REFERENCES families(id) ON DELETE SET NULL,
+		timezone      TEXT    NOT NULL,
+		notify_push   INTEGER NOT NULL DEFAULT 1,
+		notify_email  INTEGER NOT NULL DEFAULT 1,
+		created_at    INTEGER NOT NULL
+	);
+	CREATE INDEX users_family ON users(family_id);
+	CREATE TABLE sessions (
+		token_hash TEXT    PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX sessions_expires ON sessions(expires_at);
+	CREATE INDEX sessions_user ON sessions(user_id);
+	CREATE TABLE devices (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		token_hash   TEXT    NOT NULL UNIQUE,
+		user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		name         TEXT    NOT NULL,
+		platform     TEXT    NOT NULL,
+		push_token   TEXT    NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL,
+		last_seen_at INTEGER NOT NULL
+	);
+	CREATE INDEX devices_user ON devices(user_id);
+	CREATE TABLE login_attempts (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		username     TEXT    NOT NULL COLLATE NOCASE,
+		ip           TEXT    NOT NULL,
+		ok           INTEGER NOT NULL,
+		attempted_at INTEGER NOT NULL
+	);
+	CREATE INDEX login_attempts_user ON login_attempts(username, attempted_at);
+	CREATE TABLE tasks (
+		id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_id                INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		family_id               INTEGER REFERENCES families(id) ON DELETE CASCADE,
+		assignee_id             INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		title                   TEXT    NOT NULL,
+		notes                   TEXT    NOT NULL DEFAULT '',
+		repeat                  TEXT    NOT NULL CHECK (repeat IN ('once','daily','weekly','monthly','yearly')),
+		every                   INTEGER NOT NULL DEFAULT 1,
+		weekdays                INTEGER NOT NULL DEFAULT 0,
+		month_day               INTEGER NOT NULL DEFAULT 0,
+		month                   INTEGER NOT NULL DEFAULT 0,
+		time_of_day             INTEGER NOT NULL,
+		start_date              TEXT    NOT NULL,
+		timezone                TEXT    NOT NULL,
+		reminder_max            INTEGER NOT NULL DEFAULT 0,
+		reminder_interval_hours INTEGER NOT NULL DEFAULT 24,
+		paused                  INTEGER NOT NULL DEFAULT 0,
+		due_at                  INTEGER,
+		notified_at             INTEGER,
+		reminders_sent          INTEGER NOT NULL DEFAULT 0,
+		last_notified_at        INTEGER,
+		created_at              INTEGER NOT NULL,
+		updated_at              INTEGER NOT NULL
+	);
+	CREATE INDEX tasks_owner ON tasks(owner_id);
+	CREATE INDEX tasks_family ON tasks(family_id);
+	CREATE INDEX tasks_due ON tasks(paused, due_at);
+	CREATE TABLE task_events (
+		id      INTEGER PRIMARY KEY AUTOINCREMENT,
+		task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		kind    TEXT    NOT NULL,
+		due_at  INTEGER,
+		note    TEXT    NOT NULL DEFAULT '',
+		at      INTEGER NOT NULL
+	);
+	CREATE INDEX task_events_task ON task_events(task_id, at);
+	CREATE INDEX task_events_at ON task_events(at);`,
+}
+
+// Open opens (creating if missing) the database at path and brings its
+// schema up to date.
+func Open(path string) (*Store, error) {
+	q := url.Values{}
+	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "synchronous(NORMAL)")
+	// Temporary tables and sorts in memory: the service can write only
+	// its data directory, so SQLite must not need /tmp.
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", config.DBBusyTimeout.Milliseconds()))
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	// One connection: SQLite has one writer anyway, and this keeps
+	// transactions from waiting on each other's locks.
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		return nil, errors.Join(fmt.Errorf("migrate %s: %w", path, err), db.Close())
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// migrate applies the migrations the database hasn't had yet, each in its
+// own transaction together with the user_version that records it.
+func (s *Store) migrate() error {
+	var have int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&have); err != nil {
+		return err
+	}
+	if have > len(migrations) {
+		return fmt.Errorf("database schema version %d is newer than this server's %d", have, len(migrations))
+	}
+	for i := have; i < len(migrations); i++ {
+		err := s.tx(func(tx *sql.Tx) error {
+			if _, err := tx.Exec(migrations[i]); err != nil {
+				return fmt.Errorf("migration %d: %w", i+1, err)
+			}
+			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tx runs fn in a transaction, committing when it returns nil.
+func (s *Store) tx(fn func(*sql.Tx) error) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		if rbErr := tx.Rollback(); rbErr != nil {
+			return errors.Join(err, rbErr)
+		}
+		return err
+	}
+	return tx.Commit()
+}
+
+// affected turns "no row changed" into ErrNotFound.
+func affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// notFound turns sql.ErrNoRows into ErrNotFound.
+func notFound(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// ms is t as stored: Unix milliseconds.
+func ms(t time.Time) int64 { return t.UnixMilli() }
+
+// fromMS is a stored time back as a time.Time.
+func fromMS(v int64) time.Time { return time.UnixMilli(v) }
+
+// msPtr is an optional time as stored: NULL when nil.
+func msPtr(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.UnixMilli()
+}
+
+// fromNull is an optional stored time back as a *time.Time.
+func fromNull(v sql.NullInt64) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := fromMS(v.Int64)
+	return &t
+}
+
+// idPtr is an optional id as stored: NULL when nil.
+func idPtr(id *int64) any {
+	if id == nil {
+		return nil
+	}
+	return *id
+}
+
+// idFromNull is an optional stored id back as an *int64.
+func idFromNull(v sql.NullInt64) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	id := v.Int64
+	return &id
+}

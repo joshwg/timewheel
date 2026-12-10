@@ -1,0 +1,190 @@
+// The server's JSON API (server/internal/api): types and calls. Every call
+// but login sends the device token; a 401 means the phone was signed out
+// on the server (password changed, signed out from the website, or unused
+// too long), which the app handles by going back to the login screen.
+import { REQUEST_TIMEOUT_MS } from './config';
+
+export type User = {
+  id: number;
+  username: string;
+  name: string;
+  display_name: string;
+  email: string;
+  phone: string;
+  timezone: string;
+  notify_push: boolean;
+  notify_email: boolean;
+  is_admin: boolean;
+};
+
+export type Family = {
+  id: number;
+  name: string;
+  members: { id: number; name: string }[];
+};
+
+export type Me = {
+  user: User;
+  family: Family | null;
+  server_version: string;
+};
+
+export type Repeat = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+// A task as the edit form holds it; the same shape the server takes.
+export type TaskInput = {
+  title: string;
+  notes: string;
+  repeat: Repeat;
+  every: number;
+  weekdays: number[] | null; // 0 = Sunday
+  month_day: number; // -1 = last day, 0 = start date's
+  month: number; // 0 = start date's
+  time: string; // HH:MM
+  start: string; // YYYY-MM-DD
+  timezone: string;
+  shared: boolean;
+  assignee_id: number;
+  reminder_max: number;
+  reminder_interval_hours: number;
+  paused: boolean;
+};
+
+export type TaskStatus = 'upcoming' | 'due' | 'overdue' | 'paused' | 'finished';
+
+export type Task = {
+  id: number;
+  title: string;
+  notes: string;
+  schedule: string;
+  status: TaskStatus;
+  due_at: string | null;
+  notified_at: string | null;
+  reminders_sent: number;
+  timezone: string;
+  shared: boolean;
+  family_name: string;
+  assignee_id: number | null;
+  assignee_name: string;
+  owner_id: number;
+  owner_name: string;
+  can_delete: boolean;
+  input: TaskInput;
+};
+
+export type TaskEvent = {
+  kind: string;
+  user_name: string;
+  due_at: string | null;
+  note: string;
+  at: string;
+};
+
+export type TaskDetail = { task: Task; events: TaskEvent[] };
+
+// SignedOutError is thrown when the server no longer accepts the token.
+export class SignedOutError extends Error {}
+
+export function normalizeUrl(url: string): string {
+  let u = url.trim().replace(/\/+$/, '');
+  if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`;
+  return u;
+}
+
+// Turns an HTTP failure into a message a person can act on, using the
+// server's {"error": "..."} body when it sent one.
+async function describeFailure(res: Response): Promise<string> {
+  let detail = '';
+  try {
+    const body = await res.json();
+    if (body && typeof body.error === 'string') detail = body.error;
+  } catch {
+    // not JSON (an Apache error page, say)
+  }
+  if (detail) return detail;
+  switch (res.status) {
+    case 404:
+      return "That address doesn't look like a Timewheel server (404).";
+    case 502:
+    case 503:
+      return `The server isn't running behind that address (${res.status}).`;
+    default:
+      return `The server answered ${res.status}.`;
+  }
+}
+
+async function request<T>(server: string, path: string, init: RequestInit & { token?: string } = {}): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (init.body) headers['Content-Type'] = 'application/json';
+  if (init.token) headers.Authorization = `Bearer ${init.token}`;
+  try {
+    let res: Response;
+    try {
+      res = await fetch(`${normalizeUrl(server)}${path}`, { ...init, headers, signal: controller.signal });
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        throw new Error(`No reply from the server after ${REQUEST_TIMEOUT_MS / 1000} s. Check your connection.`);
+      }
+      throw new Error("Couldn't reach the server. Check your connection and the server address.");
+    }
+    if (res.status === 401 && init.token) {
+      throw new SignedOutError(await describeFailure(res));
+    }
+    if (!res.ok) {
+      throw new Error(await describeFailure(res));
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Logs in with a password and returns the new device token.
+export async function login(
+  server: string,
+  username: string,
+  password: string,
+  deviceName: string,
+  platform: string
+): Promise<{ token: string; user: User }> {
+  const res = await request<{ token: string; user: User }>(server, '/api/v1/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, device_name: deviceName, platform }),
+  });
+  return res;
+}
+
+// Api makes the signed-in calls.
+export class Api {
+  constructor(
+    readonly server: string,
+    private readonly token: string
+  ) {}
+
+  private call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return request<T>(this.server, path, {
+      method,
+      token: this.token,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  }
+
+  logout = () => this.call<void>('POST', '/api/v1/logout');
+  me = () => this.call<Me>('GET', '/api/v1/me');
+  updateMe = (patch: Partial<Pick<User, 'display_name' | 'email' | 'phone' | 'timezone' | 'notify_push' | 'notify_email'>>) =>
+    this.call<Me>('PUT', '/api/v1/me', patch);
+  setPushToken = (pushToken: string) => this.call<void>('PUT', '/api/v1/push-token', { push_token: pushToken });
+  testNotification = () => this.call<{ result: string }>('POST', '/api/v1/test-notification');
+
+  tasks = async () => (await this.call<{ tasks: Task[] }>('GET', '/api/v1/tasks')).tasks;
+  task = (id: number) => this.call<TaskDetail>('GET', `/api/v1/tasks/${id}`);
+  createTask = (input: TaskInput) => this.call<TaskDetail>('POST', '/api/v1/tasks', input);
+  updateTask = (id: number, input: TaskInput) => this.call<TaskDetail>('PUT', `/api/v1/tasks/${id}`, input);
+  deleteTask = (id: number) => this.call<void>('DELETE', `/api/v1/tasks/${id}`);
+  complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
+  skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
+  setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
+}
