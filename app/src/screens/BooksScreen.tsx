@@ -1,7 +1,7 @@
 // BooksScreen lists recipe books: the user's own and their family's, and
 // other people's public ones, searched by name. Each book opens like a
 // tree branch to show the tasks inside it; tapping its name opens it.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { Api, Book } from '../api';
@@ -24,13 +24,18 @@ export function BooksScreen({ api, reloadKey, onBack, onOpen, onNew, onError }: 
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const seq = useRef(0);
 
   const load = useCallback(
     async (query: string) => {
+      const mine = ++seq.current;
       try {
-        setLists(await api.books(query.trim()));
+        const res = await api.books(query.trim());
+        if (mine !== seq.current) return;
+        setLists(res);
         setError('');
       } catch (err) {
+        if (mine !== seq.current) return;
         setError((err as Error).message);
         onError(err);
       }

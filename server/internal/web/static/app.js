@@ -25,8 +25,9 @@
   const fold = function (s) {
     s = String(s).trim();
     if (s.normalize) s = s.normalize("NFC");
-    return s.toUpperCase().toLowerCase();
+    return s.toUpperCase().toLowerCase().replace(/[ßẞ]/g, "ss").replace(/ς/g, "σ");
   };
+  let dragging = false;
 
   // ---- tick lists ----
   // initPicks sets up the data-pick forms in root (again after a live
@@ -308,8 +309,14 @@
         return el.value !== el.defaultValue;
       });
     };
+    const detailsKey = function (d) {
+      const a = d.querySelector("a[href]");
+      if (a) return "href:" + a.getAttribute("href");
+      const s = d.querySelector("summary");
+      return s ? "sum:" + s.textContent.trim() : "";
+    };
     const refresh = function () {
-      if (document.hidden || running) {
+      if (document.hidden || running || dragging) {
         pending = true;
         return;
       }
@@ -328,7 +335,10 @@
           return res.ok ? res.text() : null;
         })
         .then(function (html) {
-          if (!html) return;
+          if (!html || dragging) {
+            if (dragging) pending = true;
+            return;
+          }
           const doc = new DOMParser().parseFromString(html, "text/html");
           document.querySelectorAll("[data-live]").forEach(function (region) {
             const fresh = doc.querySelector('[data-live="' + region.dataset.live + '"]');
@@ -337,7 +347,18 @@
               deferred = true;
               return;
             }
+            const openKeys = {};
+            region.querySelectorAll("details[open]").forEach(function (d) {
+              const k = detailsKey(d);
+              if (k) openKeys[k] = true;
+            });
             region.innerHTML = fresh.innerHTML;
+            if (Object.keys(openKeys).length) {
+              region.querySelectorAll("details").forEach(function (d) {
+                const k = detailsKey(d);
+                if (k && openKeys[k]) d.open = true;
+              });
+            }
             initPicks(region);
           });
         })
@@ -481,6 +502,7 @@
       const row = e.target.closest && e.target.closest("li[data-task]");
       if (!row) return;
       dragged = row;
+      dragging = true;
       row.classList.add("dragging");
       strip.classList.add("drag-on");
       e.dataTransfer.effectAllowed = "copy";
@@ -490,6 +512,7 @@
     document.addEventListener("dragend", function () {
       if (dragged) dragged.classList.remove("dragging");
       dragged = null;
+      dragging = false;
       strip.classList.remove("drag-on");
       strip.querySelectorAll(".drop-over, .drop-no").forEach(function (b) { b.classList.remove("drop-over", "drop-no"); });
     });
@@ -529,12 +552,16 @@
       say("Adding “" + title + "” to " + name + "…");
       const task = dragged.dataset.task;
       const send = function () {
-        return fetch("/tasks/" + task + "/book", { method: "POST", body: body, credentials: "same-origin", redirect: "manual" })
+        return fetch("/tasks/" + task + "/book", { method: "POST", body: body, credentials: "same-origin" })
           .then(answer);
       };
       const answer = function (res) {
+          if (res.redirected && new URL(res.url).pathname === "/login") {
+            window.location.reload();
+            return null;
+          }
           // Success is a redirect back to the task; a problem is a message.
-          if (res.type === "opaqueredirect" || res.ok) {
+          if (res.redirected && res.ok) {
             say("Added “" + title + "” to " + name + ".");
             if (liveRefresh) liveRefresh();
             else window.location.reload();

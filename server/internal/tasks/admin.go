@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
@@ -60,7 +61,9 @@ func (s *Service) TellOwner(admin store.User, ownerID int64, familyID *int64, wh
 		Body:  fmt.Sprintf("%s (administrator) %s.", admin.Name(), what),
 		URL:   strings.TrimRight(s.BaseURL, "/") + path,
 	}
-	result := s.Notify.Send(context.Background(), []store.User{owner}, m)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	result := s.Notify.Send(ctx, []store.User{owner}, m)
 	s.Log.Printf("admin %s %s for %s: told them (%s)", admin.Username, what, owner.Username, result)
 }
 

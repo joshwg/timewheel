@@ -62,7 +62,7 @@ func logActivity(tx *sql.Tx, a Activity) error {
 func logTaskEvent(tx *sql.Tx, e Event) error {
 	_, err := tx.Exec(`INSERT INTO activity (at, family_id, owner_id, private, actor_id, actor_name, as_admin,
 		subject_type, subject_id, kind, subject, detail)
-		SELECT ?, o.family_id, t.owner_id, t.family_id IS NULL, a.id,
+		SELECT ?, COALESCE(t.family_id, o.family_id), t.owner_id, t.family_id IS NULL, a.id,
 			COALESCE(NULLIF(a.display_name, ''), a.username, ''),
 			COALESCE(a.is_admin = 1 AND a.id != t.owner_id
 				AND NOT (t.family_id IS NOT NULL AND a.family_id IS NOT NULL AND a.family_id = t.family_id), 0),

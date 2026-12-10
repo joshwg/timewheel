@@ -25,7 +25,6 @@ let prepared = false;
 // launch).
 async function prepare(): Promise<void> {
   if (prepared) return;
-  prepared = true;
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync(NOTIFICATION_CHANNEL, {
       name: 'Task reminders',
@@ -43,6 +42,7 @@ async function prepare(): Promise<void> {
       [ACTION_SKIP, 'Skip'],
     ].map(([identifier, buttonTitle]) => ({ identifier, buttonTitle, options: { opensAppToForeground: true } }))
   );
+  prepared = true;
 }
 
 export type PushStatus = 'on' | 'denied' | 'unavailable' | 'error';

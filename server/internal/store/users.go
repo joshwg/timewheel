@@ -189,9 +189,19 @@ func (s *Store) AdminUpdateUser(id int64, a AdminUpdate) error {
 				return ErrLastAdmin
 			}
 		}
-		if _, err := tx.Exec(`UPDATE users SET display_name = ?, email = ?, family_id = ?, is_admin = ?, disabled = ? WHERE id = ?`,
-			a.DisplayName, a.Email, idPtr(a.FamilyID), a.IsAdmin, a.Disabled, id); err != nil {
+		if err := affected(tx.Exec(`UPDATE users SET display_name = ?, email = ?, family_id = ?, is_admin = ?, disabled = ? WHERE id = ?`,
+			a.DisplayName, a.Email, idPtr(a.FamilyID), a.IsAdmin, a.Disabled, id)); err != nil {
 			return err
+		}
+		// Unassign the user from shared tasks in families they no longer belong to.
+		if a.FamilyID == nil {
+			if _, err := tx.Exec(`UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ? AND family_id IS NOT NULL`, id); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(`UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ? AND family_id IS NOT NULL AND family_id != ?`, id, *a.FamilyID); err != nil {
+				return err
+			}
 		}
 		if a.Disabled {
 			return endAccess(tx, id)

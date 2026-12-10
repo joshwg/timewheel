@@ -103,9 +103,13 @@ func (s *Store) DeviceByHash(tokenHash string, since, now time.Time) (Device, Us
 	if err != nil {
 		return Device{}, User{}, err
 	}
-	d.UserID, d.CreatedAt, d.LastSeenAt = u.ID, fromMS(created), now
-	if _, err := s.db.Exec("UPDATE devices SET last_seen_at = ? WHERE id = ?", ms(now), d.ID); err != nil {
-		return Device{}, User{}, err
+	lastSeen := fromMS(seen)
+	d.UserID, d.CreatedAt, d.LastSeenAt = u.ID, fromMS(created), lastSeen
+	if !d.Disabled && now.Sub(lastSeen) >= time.Minute {
+		if _, err := s.db.Exec("UPDATE devices SET last_seen_at = ? WHERE id = ?", ms(now), d.ID); err != nil {
+			return Device{}, User{}, err
+		}
+		d.LastSeenAt = now
 	}
 	return d, u, nil
 }

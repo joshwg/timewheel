@@ -265,6 +265,36 @@ func (s *Store) AddRecipe(r Recipe, now time.Time) (int64, error) {
 	return id, err
 }
 
+// AddRecipes adds a batch of recipes to one book atomically, refusing the
+// whole batch if it would exceed BookRecipesMax, link the same task twice,
+// or reuse a title.
+func (s *Store) AddRecipes(bookID int64, rs []Recipe, now time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow("SELECT COUNT(*) FROM recipes WHERE book_id = ?", bookID).Scan(&n); err != nil {
+			return err
+		}
+		if n+len(rs) > config.BookRecipesMax {
+			return ErrBookFull
+		}
+		for _, r := range rs {
+			if r.TaskID != nil {
+				var linked int
+				if err := tx.QueryRow("SELECT COUNT(*) FROM recipes WHERE book_id = ? AND task_id = ?", bookID, *r.TaskID).Scan(&linked); err != nil {
+					return err
+				}
+				if linked > 0 {
+					return ErrRecipeExists
+				}
+			}
+			if _, err := insertRecipe(tx, r, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // DeleteRecipe takes a recipe out of its book; its task stays.
 func (s *Store) DeleteRecipe(bookID, id int64) error {
 	return affected(s.db.Exec("DELETE FROM recipes WHERE book_id = ? AND id = ?", bookID, id))
@@ -344,6 +374,10 @@ func (s *Store) BookLinks(taskIDs []int64) (map[int64][]BookLink, error) {
 				return nil, err
 			}
 			out[l.TaskID] = append(out[l.TaskID], l)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
 		}
 		if err := rows.Close(); err != nil {
 			return nil, err

@@ -117,9 +117,9 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   // A new task starts from the schedule, reminder and paused settings last
   // used on this phone, and remembers them as they change.
   const username = me?.user.username ?? '';
-  const restored = useRef(!!editing || !username);
+  const restored = useRef(!!editing);
   useEffect(() => {
-    if (restored.current) return;
+    if (restored.current || !username) return;
     let live = true;
     loadNewTaskPrefs(username).then((p) => {
       if (!live) return;

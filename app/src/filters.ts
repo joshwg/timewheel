@@ -81,7 +81,7 @@ export const narrowed = (f: Filter) => f.status !== '' || f.repeat !== '' || f.w
 export function fold(s: string): string {
   let t = s.trim();
   if (typeof t.normalize === 'function') t = t.normalize('NFC');
-  return t.toUpperCase().toLowerCase();
+  return t.toUpperCase().toLowerCase().replace(/[ßẞ]/g, 'ss').replace(/ς/g, 'σ');
 }
 
 // matches reports whether the task's title or notes contain q, case ignored.

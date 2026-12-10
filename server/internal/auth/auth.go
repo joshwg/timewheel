@@ -49,12 +49,45 @@ func (e *ThrottledError) Seconds() int {
 	return int((e.Wait + time.Second - 1) / time.Second)
 }
 
+type userLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 // Service checks logins, sessions and devices against a store.
 type Service struct {
 	Store *store.Store
 	// Now is the clock; nil uses time.Now (tests set it).
-	Now     func() time.Time
-	loginMu sync.Mutex
+	Now       func() time.Time
+	loginMu   sync.Mutex
+	userLocks map[string]*userLock
+}
+
+// lockUser serializes login attempts for one username without blocking
+// bcrypt for other usernames.
+func (s *Service) lockUser(username string) func() {
+	s.loginMu.Lock()
+	if s.userLocks == nil {
+		s.userLocks = map[string]*userLock{}
+	}
+	ul := s.userLocks[username]
+	if ul == nil {
+		ul = &userLock{}
+		s.userLocks[username] = ul
+	}
+	ul.refs++
+	s.loginMu.Unlock()
+
+	ul.mu.Lock()
+	return func() {
+		ul.mu.Unlock()
+		s.loginMu.Lock()
+		ul.refs--
+		if ul.refs == 0 {
+			delete(s.userLocks, username)
+		}
+		s.loginMu.Unlock()
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -148,9 +181,9 @@ func (s *Service) ChangePassword(userID int64, current, password string) error {
 // and returns the user. It starts nothing: the caller starts a web
 // session or registers a device.
 func (s *Service) CheckPassword(username, password, ip string) (store.User, error) {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
 	username = strings.TrimSpace(username)
+	unlock := s.lockUser(username)
+	defer unlock()
 	now := s.now()
 	if wait, err := s.throttle(username, now); err != nil {
 		return store.User{}, err
@@ -166,13 +199,19 @@ func (s *Service) CheckPassword(username, password, ip string) (store.User, erro
 		return store.User{}, &ThrottledError{Wait: wait}
 	}
 	user, hash, err := s.Store.UserByName(username)
+	var ok bool
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password)) // same timing as a wrong password
 	case err != nil:
 		return store.User{}, err
+	default:
+		cmp := []byte(hash)
+		if user.Disabled {
+			cmp = dummyHash // same timing as an active account
+		}
+		ok = bcrypt.CompareHashAndPassword(cmp, []byte(password)) == nil && !user.Disabled
 	}
-	ok := err == nil && !user.Disabled && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 	if err := s.Store.RecordLoginAttempt(username, ip, ok, now); err != nil {
 		return store.User{}, err
 	}

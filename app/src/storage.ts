@@ -58,8 +58,18 @@ export async function clearSession(): Promise<void> {
   await Promise.all([del(KEYS.token), del(KEYS.pinHash), del(KEYS.pinSalt), del(KEYS.pinFails), del(KEYS.biometric)]);
 }
 
-async function hashPin(pin: string, salt: string): Promise<string> {
+const PIN_ROUNDS = 200;
+
+async function hashPinV1(pin: string, salt: string): Promise<string> {
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${pin}`);
+}
+
+async function hashPin(pin: string, salt: string): Promise<string> {
+  let h = `${salt}:${pin}`;
+  for (let i = 0; i < PIN_ROUNDS; i++) {
+    h = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${salt}:${i}:${h}`);
+  }
+  return `v2:${h}`;
 }
 
 export async function hasPin(): Promise<boolean> {
@@ -77,7 +87,14 @@ export async function setPin(pin: string): Promise<void> {
 // the caller must sign out), or null when it was right.
 export async function checkPin(pin: string, maxAttempts: number): Promise<number | null> {
   const [hash, salt, failsText] = await Promise.all([get(KEYS.pinHash), get(KEYS.pinSalt), get(KEYS.pinFails)]);
-  if (hash && salt && (await hashPin(pin, salt)) === hash) {
+  const matched =
+    !!hash &&
+    !!salt &&
+    (hash.startsWith('v2:') ? (await hashPin(pin, salt)) === hash : (await hashPinV1(pin, salt)) === hash);
+  if (matched) {
+    if (!hash.startsWith('v2:')) {
+      await set(KEYS.pinHash, await hashPin(pin, salt));
+    }
     await del(KEYS.pinFails);
     return null;
   }

@@ -116,7 +116,11 @@ func (p *Push) Send(ctx context.Context, u store.User, m Message) (int, error) {
 		return 0, err
 	}
 	if res.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("expo push: %s: %s", res.Status, strings.TrimSpace(string(raw)))
+		msg := strings.TrimSpace(string(raw))
+		if len(msg) > 4096 {
+			msg = msg[:4096]
+		}
+		return 0, fmt.Errorf("expo push: %s: %s", res.Status, msg)
 	}
 	var reply struct {
 		Data []expoTicket `json:"data"`

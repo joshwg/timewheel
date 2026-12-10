@@ -2,7 +2,7 @@
 // twice) and unlocks the app with it (mode "unlock"), offering biometrics
 // when they are turned on. Too many wrong PINs sign the phone out.
 import * as LocalAuthentication from 'expo-local-authentication';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { PIN_LENGTH, PIN_MAX_ATTEMPTS } from '../config';
@@ -12,6 +12,7 @@ import { Button, Hint } from '../ui';
 
 type Props =
   | { mode: 'setup'; onDone: () => void; onCancel?: () => void }
+  | { mode: 'change'; onDone: () => void; onCancel: () => void; onSignOut: () => void }
   | { mode: 'unlock'; onDone: () => void; onSignOut: () => void };
 
 // canUseBiometrics reports whether the phone has biometrics set up.
@@ -31,10 +32,12 @@ export async function promptBiometrics(): Promise<boolean> {
 export function PinScreen(props: Props) {
   const t = useTheme();
   const [pin, setPinText] = useState('');
-  const [first, setFirst] = useState<string | null>(null); // setup: the first entry
+  const [verified, setVerified] = useState(props.mode !== 'change');
+  const [first, setFirst] = useState<string | null>(null); // setup/change: the first entry
   const [message, setMessage] = useState('');
   const [bioAvailable, setBioAvailable] = useState(false);
   const [bioOn, setBioOn] = useState(false);
+  const checking = useRef(false);
 
   const tryBiometrics = useCallback(async () => {
     if (props.mode === 'unlock' && (await promptBiometrics())) props.onDone();
@@ -46,6 +49,8 @@ export function PinScreen(props: Props) {
       setBioAvailable(avail);
       if (props.mode === 'setup') {
         setBioOn(avail);
+      } else if (props.mode === 'change') {
+        setBioOn(avail && (await biometricEnabled()));
       } else if (avail && (await biometricEnabled())) {
         setBioOn(true);
         tryBiometrics();
@@ -56,7 +61,26 @@ export function PinScreen(props: Props) {
   }, []);
 
   const entered = async (value: string) => {
-    if (props.mode === 'setup') {
+    if (checking.current) return;
+    checking.current = true;
+    try {
+      if (props.mode === 'unlock' || (props.mode === 'change' && !verified)) {
+        const left = await checkPin(value, PIN_MAX_ATTEMPTS);
+        setPinText('');
+        if (left === null) {
+          if (props.mode === 'change') {
+            setVerified(true);
+            setMessage('');
+          } else {
+            props.onDone();
+          }
+        } else if (left === 0) {
+          props.onSignOut();
+        } else {
+          setMessage(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left before you'll need your password.`);
+        }
+        return;
+      }
       if (first === null) {
         setFirst(value);
         setPinText('');
@@ -70,22 +94,17 @@ export function PinScreen(props: Props) {
         return;
       }
       await setPin(value);
-      await setBiometricEnabled(bioAvailable && bioOn);
+      if (props.mode === 'setup') {
+        await setBiometricEnabled(bioAvailable && bioOn);
+      }
       props.onDone();
-      return;
-    }
-    const left = await checkPin(value, PIN_MAX_ATTEMPTS);
-    setPinText('');
-    if (left === null) {
-      props.onDone();
-    } else if (left === 0) {
-      props.onSignOut();
-    } else {
-      setMessage(`Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left before you'll need your password.`);
+    } finally {
+      checking.current = false;
     }
   };
 
   const press = (key: string) => {
+    if (checking.current) return;
     if (key === '⌫') {
       setPinText((p) => p.slice(0, -1));
       return;
@@ -96,7 +115,13 @@ export function PinScreen(props: Props) {
   };
 
   const title =
-    props.mode === 'unlock' ? 'Enter your PIN' : first === null ? `Choose a ${PIN_LENGTH}-digit PIN` : 'Confirm your PIN';
+    props.mode === 'unlock'
+      ? 'Enter your PIN'
+      : props.mode === 'change' && !verified
+        ? 'Enter your current PIN'
+        : first === null
+          ? `Choose a ${PIN_LENGTH}-digit PIN`
+          : 'Confirm your PIN';
 
   return (
     <View style={styles.wrap}>

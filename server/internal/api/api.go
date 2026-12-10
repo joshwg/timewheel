@@ -140,6 +140,11 @@ func read(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "bad JSON: "+err.Error())
 		return false
 	}
@@ -416,7 +421,17 @@ func (a *API) pushToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) testNotification(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"result": a.Tasks.SendTest(r.Context(), from(r).User)})
+	res, err := a.Tasks.SendTest(r.Context(), from(r).User)
+	if err != nil {
+		var inv *tasks.InvalidError
+		if errors.As(err, &inv) {
+			writeError(w, http.StatusTooManyRequests, inv.Msg)
+			return
+		}
+		a.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"result": res})
 }
 
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {

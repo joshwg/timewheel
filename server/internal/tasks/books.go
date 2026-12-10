@@ -313,15 +313,19 @@ func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64, renumber
 	if len(clash.Renamed) > 0 && !renumber {
 		return 0, clash
 	}
-	for i, r := range copies {
-		if _, err := s.Store.AddRecipe(r, s.now()); err != nil {
-			if errors.Is(err, store.ErrRecipeExists) { // added meanwhile
-				return i, invalid("the task list %s already has a task called %s", quote(b.Name), quote(r.Title))
-			}
-			return i, bookError(err, b.Name)
+	if err := s.Store.AddRecipes(b.ID, copies, s.now()); err != nil {
+		if errors.Is(err, store.ErrRecipeExists) { // added meanwhile
+			return 0, invalid("one of those tasks is already in the task list %s", quote(b.Name))
 		}
+		return 0, bookError(err, b.Name)
+	}
+	for _, r := range copies {
 		s.logBook(u, b, "added", r.Title)
-		s.tellBook(u, b, "added "+quote(r.Title)+" to the task list "+quote(b.Name))
+	}
+	if len(copies) == 1 {
+		s.tellBook(u, b, "added "+quote(copies[0].Title)+" to the task list "+quote(b.Name))
+	} else {
+		s.tellBook(u, b, fmt.Sprintf("added %d tasks to the task list %s", len(copies), quote(b.Name)))
 	}
 	return len(copies), nil
 }

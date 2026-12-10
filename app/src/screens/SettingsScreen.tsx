@@ -1,7 +1,7 @@
 // SettingsScreen: the user's name, email, time zone and notification
 // choices (saved on the server), push status on this phone, a test
 // notification, the PIN and biometrics, and signing out.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Api, Me } from '../api';
@@ -31,12 +31,24 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
   const [push, setPush] = useState(u?.notify_push ?? true);
   const [mail, setMail] = useState(u?.notify_email ?? true);
   const [h24, setH24] = useState(u?.clock24 ?? false);
+  const syncedMe = useRef(!!u);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pushState, setPushState] = useState<{ status: PushStatus; detail?: string } | null>(null);
   const [bioAvail, setBioAvail] = useState(false);
   const [bioOn, setBioOn] = useState(false);
+
+  useEffect(() => {
+    if (syncedMe.current || !u) return;
+    syncedMe.current = true;
+    setName(u.display_name);
+    setEmail(u.email);
+    setTz(u.timezone);
+    setPush(u.notify_push);
+    setMail(u.notify_email);
+    setH24(u.clock24);
+  }, [u]);
 
   useEffect(() => {
     canUseBiometrics().then(setBioAvail);
@@ -98,7 +110,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
           <Toggle label="Push notifications" value={push} onChange={setPush} />
           <Toggle label="Email reminders" value={mail} onChange={setMail} />
           <Toggle label="24-hour clock (18:30, not 6:30 PM)" value={h24} onChange={setH24} />
-          <Button title="Save" onPress={save} busy={busy === 'save'} />
+          <Button title="Save" onPress={save} busy={busy === 'save'} disabled={!u} />
         </Card>
 
         <Card>

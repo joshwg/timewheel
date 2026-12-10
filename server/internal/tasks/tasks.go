@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -54,6 +55,9 @@ type Service struct {
 	Log     *log.Logger
 	// Now is the clock; nil uses time.Now (tests set it).
 	Now func() time.Time
+
+	testMu sync.Mutex
+	testAt map[int64]time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -381,7 +385,8 @@ func PostponeTo(t store.Task, now time.Time) (time.Time, bool) {
 	}
 	loc := loadLocation(t.Timezone)
 	due, today := t.State.DueAt.In(loc), now.In(loc)
-	to := time.Date(today.Year(), today.Month(), today.Day()+1, due.Hour(), due.Minute(), 0, 0, loc)
+	tomorrow := schedule.DateOf(time.Date(today.Year(), today.Month(), today.Day()+1, 12, 0, 0, 0, loc))
+	to := t.Rule.At(tomorrow, loc)
 	return to, to.After(due)
 }
 
@@ -533,7 +538,7 @@ func (s *Service) Tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.step(ctx, t, now); err != nil && !errors.Is(err, store.ErrConflict) {
+		if err := s.step(ctx, t, s.now()); err != nil && !errors.Is(err, store.ErrConflict) {
 			s.Log.Printf("reminders: task %d: %v", t.ID, err)
 		}
 	}
@@ -595,10 +600,15 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 func (s *Service) Recipients(t store.Task) ([]store.User, error) {
 	if t.AssigneeID != nil {
 		u, err := s.Store.User(*t.AssigneeID)
-		if err != nil || u.Disabled {
+		if err != nil {
 			return nil, err
 		}
-		return []store.User{u}, nil
+		if t.FamilyID == nil || u.InFamily(t.FamilyID) {
+			if u.Disabled {
+				return nil, nil
+			}
+			return []store.User{u}, nil
+		}
 	}
 	if t.FamilyID != nil {
 		return s.Store.FamilyMembers(*t.FamilyID)
@@ -651,9 +661,31 @@ func (s *Service) testMessage() notify.Message {
 		URL: strings.TrimRight(s.BaseURL, "/") + "/account"}
 }
 
+const testCooldown = 15 * time.Second
+
+func (s *Service) allowTest(userID int64) error {
+	now := s.now()
+	s.testMu.Lock()
+	defer s.testMu.Unlock()
+	if s.testAt == nil {
+		s.testAt = map[int64]time.Time{}
+	}
+	if prev, ok := s.testAt[userID]; ok {
+		if wait := testCooldown - now.Sub(prev); wait > 0 {
+			sec := int((wait + time.Second - 1) / time.Second)
+			return invalid("wait %d seconds before sending another test", sec)
+		}
+	}
+	s.testAt[userID] = now
+	return nil
+}
+
 // SendTest sends u a test notification on every channel they have on.
-func (s *Service) SendTest(ctx context.Context, u store.User) string {
-	return s.Notify.Send(ctx, []store.User{u}, s.testMessage())
+func (s *Service) SendTest(ctx context.Context, u store.User) (string, error) {
+	if err := s.allowTest(u.ID); err != nil {
+		return "", err
+	}
+	return s.Notify.Send(ctx, []store.User{u}, s.testMessage()), nil
 }
 
 // TestBlocked says why a test on one channel (notify.KindEmail, KindPush,
@@ -666,7 +698,10 @@ func (s *Service) TestBlocked(u store.User, kind string) string {
 // deliveries it made (push sends one per phone).
 func (s *Service) SendTestVia(ctx context.Context, u store.User, kind string) (int, error) {
 	if why := s.TestBlocked(u, kind); why != "" {
-		return 0, errors.New(why)
+		return 0, invalid("%s", why)
+	}
+	if err := s.allowTest(u.ID); err != nil {
+		return 0, err
 	}
 	return s.Notify.SendVia(ctx, u, kind, s.testMessage())
 }

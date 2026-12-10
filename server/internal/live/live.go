@@ -75,6 +75,16 @@ func (h *Hub) Unsubscribe(s *Sub) {
 	delete(h.subs, s)
 }
 
+// UpdateUser refreshes the user snapshot held for an open stream (for
+// example after an administrator changes their family or admin status).
+func (h *Hub) UpdateUser(s *Sub, u store.User) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.subs[s]; ok {
+		s.User = u
+	}
+}
+
 // Close ends every stream: for server shutdown, which otherwise waits for
 // them.
 func (h *Hub) Close() {

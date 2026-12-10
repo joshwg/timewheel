@@ -64,7 +64,9 @@ function Main() {
   const [reloadKey, setReloadKey] = useState(0);
   const [banner, setBanner] = useState('');
   const [notice, setNotice] = useState('');
+  const [unlockedOnce, setUnlockedOnce] = useState(false);
   const pendingOpen = useRef<number | null>(null);
+  const handledIntents = useRef<Set<string>>(new Set());
   const phaseRef = useRef<Phase>(phase);
   phaseRef.current = phase;
   const backgroundAt = useRef<number | null>(null);
@@ -91,6 +93,7 @@ function Main() {
       await clearSession();
       setSession(null);
       setMe(null);
+      setUnlockedOnce(false);
       setStack([{ name: 'list' }]);
       setNotice(why);
       setPhase('login');
@@ -156,11 +159,25 @@ function Main() {
     [session, onError]
   );
 
+  const handleIntentRef = useRef(handleIntent);
+  handleIntentRef.current = handleIntent;
+
   useEffect(() => {
-    Notifications.getLastNotificationResponseAsync().then((r) => handleIntent(intentOf(r)));
-    const sub = Notifications.addNotificationResponseReceivedListener((r) => handleIntent(intentOf(r)));
+    const dispatch = (r: Notifications.NotificationResponse | null) => {
+      if (!r) return;
+      const key = `${r.notification.request.identifier}:${r.actionIdentifier}`;
+      if (handledIntents.current.has(key)) return;
+      handledIntents.current.add(key);
+      if (handledIntents.current.size > 50) {
+        const first = handledIntents.current.values().next().value;
+        if (first) handledIntents.current.delete(first);
+      }
+      handleIntentRef.current(intentOf(r));
+    };
+    Notifications.getLastNotificationResponseAsync().then(dispatch);
+    const sub = Notifications.addNotificationResponseReceivedListener(dispatch);
     return () => sub.remove();
-  }, [handleIntent]);
+  }, []);
 
   // ---- once unlocked ----
   useEffect(() => {
@@ -200,16 +217,27 @@ function Main() {
       />
     );
   } else if (phase === 'pinSetup') {
-    screen = <PinScreen mode="setup" onDone={() => setPhase('ready')} />;
-  } else if (phase === 'locked') {
+    screen = (
+      <PinScreen
+        mode="setup"
+        onDone={() => {
+          setUnlockedOnce(true);
+          setPhase('ready');
+        }}
+      />
+    );
+  } else if (phase === 'locked' && !unlockedOnce) {
     screen = (
       <PinScreen
         mode="unlock"
-        onDone={() => setPhase('ready')}
+        onDone={() => {
+          setUnlockedOnce(true);
+          setPhase('ready');
+        }}
         onSignOut={() => signOut('Signed out. Log in with your password.')}
       />
     );
-  } else if (phase === 'ready' && api) {
+  } else if ((phase === 'ready' || (phase === 'locked' && unlockedOnce)) && api) {
     switch (route.name) {
       case 'list':
         screen = (
@@ -314,7 +342,14 @@ function Main() {
         );
         break;
       case 'pin':
-        screen = <PinScreen mode="setup" onDone={pop} onCancel={pop} />;
+        screen = (
+          <PinScreen
+            mode="change"
+            onDone={pop}
+            onCancel={pop}
+            onSignOut={() => signOut('Signed out. Log in with your password.')}
+          />
+        );
         break;
     }
   }
@@ -322,7 +357,18 @@ function Main() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: t.bg }]} edges={['top', 'bottom']}>
       <StatusBar style={t.dark ? 'light' : 'dark'} />
-      <View style={styles.root}>{screen}</View>
+      <View style={styles.root}>
+        {screen}
+        {phase === 'locked' && unlockedOnce ? (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: t.bg }]}>
+            <PinScreen
+              mode="unlock"
+              onDone={() => setPhase('ready')}
+              onSignOut={() => signOut('Signed out. Log in with your password.')}
+            />
+          </View>
+        ) : null}
+      </View>
     </SafeAreaView>
   );
 }

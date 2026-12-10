@@ -12,6 +12,7 @@ import (
 	"timewheel/internal/auth"
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
+	"timewheel/internal/tasks"
 )
 
 // ---- login ----
@@ -25,7 +26,7 @@ type loginData struct {
 // safeNext keeps a post-login redirect on this site.
 func safeNext(next string) string {
 	u, err := url.Parse(next)
-	if err != nil || next == "" || u.IsAbs() || u.Host != "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+	if err != nil || next == "" || u.IsAbs() || u.Host != "" || !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, "\\") {
 		return "/"
 	}
 	return next
@@ -236,9 +237,13 @@ func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 		errMsg = "Pick what to send a test to."
 	default:
 		n, err = s.cfg.Tasks.SendTestVia(r.Context(), u, t.Kind)
+		var inv *tasks.InvalidError
 		switch {
+		case errors.As(err, &inv):
+			errMsg = fmt.Sprintf("Couldn't send the %s: %s.", t.Noun, inv.Msg)
 		case err != nil:
-			errMsg = fmt.Sprintf("Couldn't send the %s: %v.", t.Noun, err)
+			s.cfg.Log.Printf("test %s for %s: %v", t.Kind, u.Username, err)
+			errMsg = fmt.Sprintf("Couldn't send the %s.", t.Noun)
 		case n == 0:
 			errMsg = fmt.Sprintf("No %s was sent.", t.Noun)
 		case n == 1:

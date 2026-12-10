@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"modernc.org/sqlite" // registers the "sqlite" driver
@@ -231,7 +232,8 @@ func Open(path string) (*Store, error) {
 	// its data directory, so SQLite must not need /tmp.
 	q.Add("_pragma", "temp_store(MEMORY)")
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", config.DBBusyTimeout.Milliseconds()))
-	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
+	db, err := sql.Open("sqlite", "file:"+escaped+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}

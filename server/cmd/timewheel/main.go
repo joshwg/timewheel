@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // time zones work on hosts without tzdata
@@ -67,6 +68,32 @@ func main() {
 	}
 }
 
+// resolveExisting resolves symlinks on the nearest existing ancestor of
+// path and appends the remaining segments, so overlap can be checked before
+// creating the directory.
+func resolveExisting(path string) (string, error) {
+	cur := filepath.Clean(path)
+	var tail []string
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real, nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 // checkDataDir makes sure the data directory exists and isn't inside the
 // directory of the server's binary (or the binary's inside it).
 func checkDataDir(dir string) (string, error) {
@@ -77,17 +104,20 @@ func checkDataDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(abs, 0o700); err != nil {
-		return "", err
-	}
 	if exe, err := os.Executable(); err == nil {
 		if exe, err = filepath.EvalSymlinks(exe); err == nil {
-			real, _ := filepath.EvalSymlinks(abs)
+			real, err := resolveExisting(abs)
+			if err != nil {
+				return "", err
+			}
 			exeDir := filepath.Dir(exe)
 			if within(real, exeDir) || within(exeDir, real) {
 				return "", fmt.Errorf("data directory %s overlaps the server's own directory %s; keep them apart", real, exeDir)
 			}
 		}
+	}
+	if err := os.MkdirAll(abs, 0o700); err != nil {
+		return "", err
 	}
 	return abs, nil
 }
@@ -145,10 +175,21 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	(&api.API{Store: st, Auth: authSvc, Tasks: taskSvc, Version: version, ClientIP: web.ClientIP, Log: logger}).Register(site.Mux)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	go taskSvc.Run(ctx)
-	go hub.Run(ctx)
-	go cleanup(ctx, authSvc, logger)
+	var wg sync.WaitGroup
+	defer func() {
+		stop()
+		wg.Wait()
+	}()
+	start := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	start(func() { taskSvc.Run(ctx) })
+	start(func() { hub.Run(ctx) })
+	start(func() { cleanup(ctx, authSvc, logger) })
 
 	srv := &http.Server{Addr: cfg.Addr, Handler: site, ErrorLog: logger,
 		ReadHeaderTimeout: config.HTTPReadHeaderTimeout, ReadTimeout: config.HTTPReadTimeout,

@@ -51,6 +51,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	send := func(msg string) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		if _, err := fmt.Fprint(w, msg); err != nil {
 			return false
 		}
@@ -72,9 +73,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ping.C:
-			if _, err := s.cfg.Auth.Peek(token); errors.Is(err, auth.ErrNoSession) {
+			sess, err := s.cfg.Auth.Peek(token)
+			if errors.Is(err, auth.ErrNoSession) {
 				send("event: signedout\ndata: {}\n\n")
 				return
+			}
+			if err == nil {
+				s.cfg.Live.UpdateUser(sub, sess.User)
 			}
 			if !send(": ping\n\n") {
 				return

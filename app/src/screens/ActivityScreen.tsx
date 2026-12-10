@@ -1,7 +1,7 @@
 // ActivityScreen is the family's activity log: tasks made, changed, done
 // and deleted, the reminders sent, recipe books and devices; newest first,
 // filtered by kind, with older entries on request.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ActivityList } from '../ActivityList';
@@ -32,14 +32,18 @@ export function ActivityScreen({ api, onBack, onOpenTask, onOpenBook, onError }:
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const seq = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     try {
       const res = await api.activity({ type });
+      if (mine !== seq.current) return;
       setEntries(res.entries);
       setMore(res.more);
       setError('');
     } catch (err) {
+      if (mine !== seq.current) return;
       setError((err as Error).message);
       onError(err);
     }
@@ -52,16 +56,19 @@ export function ActivityScreen({ api, onBack, onOpenTask, onOpenBook, onError }:
 
   const older = async () => {
     if (!entries?.length) return;
+    const mine = seq.current;
     setBusy(true);
     try {
       const res = await api.activity({ type, before: entries[entries.length - 1].id });
-      setEntries([...entries, ...res.entries]);
+      if (mine !== seq.current) return;
+      setEntries((prev) => (prev ? [...prev, ...res.entries] : res.entries));
       setMore(res.more);
     } catch (err) {
+      if (mine !== seq.current) return;
       setError((err as Error).message);
       onError(err);
     } finally {
-      setBusy(false);
+      if (mine === seq.current) setBusy(false);
     }
   };
 
