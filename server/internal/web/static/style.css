@@ -222,4 +222,49 @@ tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 .activity-types { margin: 0 0 14px; }
 .today { margin-top: 28px; }
 @media (max-width: 640px) { .activity li { grid-template-columns: 1fr; gap: 2px; } }
-input.clock24 { width: 6em; }
+select.time-choice { width: auto; min-width: 8em; }
+
+/* ---- recipe books on tasks ---- */
+.book-icon { width: 1.05em; height: 1.05em; vertical-align: -0.17em; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round; }
+.in-books { color: var(--accent-dark); white-space: nowrap; }
+.task-books { margin: 4px 0 20px; }
+.task-books .add-to-book { margin-bottom: 0; }
+.in-books-list { align-items: center; gap: 6px; margin: 0 0 10px; color: var(--muted); }
+.book-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 10px; border-radius: 999px;
+  background: var(--accent-tint); }
+.book-chip a { text-decoration: none; color: var(--accent-dark); font-weight: 600; }
+.book-chip form { margin: 0; }
+.book-chip .chip-x { min-height: 0; padding: 0 6px; border: 0; background: none; color: var(--muted); font-size: 1.1rem;
+  line-height: 1.4; cursor: pointer; }
+.book-chip .chip-x:hover { color: var(--err); }
+
+/* The Tasks page's strip of books to drag tasks onto. */
+.drop-books { position: sticky; top: 56px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  margin: 0 0 12px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--bg); }
+.drop-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.drop-list .hint { margin-right: 4px; }
+.drop-book { padding: 3px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card);
+  color: var(--accent-dark); font-weight: 600; transition: transform 0.1s, background 0.1s; }
+.drop-books.drag-on { border-color: var(--accent); background: var(--accent-tint); }
+.drop-books.drag-on .drop-book { border-color: var(--accent); }
+.drop-book.drop-over { background: var(--accent); color: var(--card); transform: scale(1.06); }
+.drop-book.drop-no { opacity: 0.45; cursor: not-allowed; }
+.drop-status { font-size: 0.9rem; color: var(--ok); }
+.drop-status.err-text { color: var(--err); }
+li.task[draggable="true"] { cursor: grab; }
+li.task.dragging { opacity: 0.5; }
+
+/* A book's list of tasks to tick and add. */
+.add-tasks { margin-top: 12px; }
+.add-tasks h3 { margin: 0 0 8px; font-size: 1rem; }
+.add-tasks input[type="search"] { width: 100%; margin-bottom: 8px; }
+.pick-list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 320px; overflow-y: auto; border: 1px solid var(--line);
+  border-radius: 8px; }
+.pick-list li { padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.pick-list li:last-child { border-bottom: 0; }
+.pick-list label { margin: 0; cursor: pointer; }
+
+/* ---- hide paused tasks ---- */
+.hide-paused { margin: -4px 0 10px; }
+.hide-paused label { margin: 0; color: var(--muted); }

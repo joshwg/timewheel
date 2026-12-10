@@ -10,7 +10,7 @@
       </summary>
       {{with .Book.Description}}<p class="hint book-desc">{{.}}</p>{{end}}
       <ul class="recipe-tree">
-        {{range .Recipes}}<li>{{.Title}}</li>{{else}}<li class="hint">No tasks yet.</li>{{end}}
+        {{range .Recipes}}<li>{{if .TaskID}}<a href="/tasks/{{.TaskID}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>{{else}}<li class="hint">No tasks yet.</li>{{end}}
       </ul>
     </details>
   </li>

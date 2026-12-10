@@ -70,6 +70,10 @@ export type Task = {
   owner_id: number;
   owner_name: string;
   can_delete: boolean;
+  // The current occurrence can be put off until tomorrow.
+  can_postpone: boolean;
+  // The recipe books holding it (absent from older servers).
+  books?: TaskBook[];
   input: TaskInput;
 };
 
@@ -110,6 +114,9 @@ export type Book = {
   can_import: boolean;
   recipes: Recipe[];
 };
+
+// A recipe book holding a task: recipe_id is the task's copy there.
+export type TaskBook = { id: number; name: string; recipe_id: number; can_edit: boolean };
 
 export type BookInput = { name: string; description: string; public: boolean };
 
@@ -231,6 +238,8 @@ export class Api {
   deleteTask = (id: number) => this.call<void>('DELETE', `/api/v1/tasks/${id}`);
   complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
   skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
+  // postpone puts the current occurrence off until tomorrow, same time.
+  postpone = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/postpone`, { note });
   setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
 
   activity = (opts: { type?: ActivityType; before?: number; today?: boolean } = {}) => {
@@ -248,6 +257,8 @@ export class Api {
   deleteBook = (id: number) => this.call<void>('DELETE', `/api/v1/books/${id}`);
   addToBook = async (id: number, taskId: number) =>
     (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_id: taskId })).book;
+  addManyToBook = async (id: number, taskIds: number[]) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_ids: taskIds })).book;
   removeRecipe = async (id: number, recipeId: number) =>
     (await this.call<{ book: Book }>('DELETE', `/api/v1/books/${id}/recipes/${recipeId}`)).book;
   setRecipeOn = async (id: number, recipeId: number, on: boolean) =>

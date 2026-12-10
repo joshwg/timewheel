@@ -1,7 +1,8 @@
 // app.js: the small amount of behaviour the pages have. The site works
 // without it; this only makes forms friendlier.
 //  - forms with data-confirm ask before submitting (deletes)
-//  - the task form shows only the fields its repeat uses
+//  - the task form shows only the fields its repeat uses, and a new
+//    task's form remembers its schedule and reminder settings
 //  - an empty time-zone field is filled with the browser's zone
 //  - the login page counts down a throttling wait
 //  - every password field gets a show/hide eye
@@ -9,8 +10,38 @@
 //    changed, and warn before leaving the page with unsaved changes
 //  - forms with data-live-search search as you type
 //  - parts marked data-live refresh themselves when something happens
+//  - forms with data-pick (tick lists) filter as you type, and enable
+//    their button once something is ticked
+//  - on the Tasks page, a task can be dragged onto a recipe book
 (function () {
   "use strict";
+
+  // ---- tick lists ----
+  // initPicks sets up the data-pick forms in root (again after a live
+  // refresh replaces them).
+  const initPicks = function (root) {
+    root.querySelectorAll("form[data-pick]").forEach(function (form) {
+      const button = form.querySelector("[data-pick-submit]");
+      const filter = form.querySelector("[data-pick-filter]");
+      const update = function () {
+        if (button) button.disabled = !form.querySelector('input[type="checkbox"]:checked');
+      };
+      form.addEventListener("change", update);
+      if (filter) {
+        filter.addEventListener("input", function () {
+          const q = filter.value.trim().toLowerCase();
+          form.querySelectorAll(".pick-list li").forEach(function (li) {
+            li.hidden = q !== "" && li.textContent.toLowerCase().indexOf(q) < 0;
+          });
+        });
+        // Enter in the filter mustn't submit the form.
+        filter.addEventListener("keydown", function (e) { if (e.key === "Enter") e.preventDefault(); });
+      }
+      update();
+    });
+  };
+  initPicks(document);
+  let liveRefresh = null; // set below when live updates run
 
   document.addEventListener("submit", function (e) {
     const form = e.target;
@@ -36,6 +67,44 @@
       const assignee = form.querySelector("[data-shared]");
       if (assignee && shared) assignee.hidden = !shared.checked;
     };
+    // A new task's form remembers its schedule, reminder and paused
+    // settings in this browser (per person, data-remember is the key) and
+    // starts from them next time. data-restore is missing when the page
+    // shows a failed create: it keeps what was sent.
+    const key = form.dataset.remember;
+    const kept = ["repeat", "every", "time", "month", "month_day", "timezone", "reminder_max", "reminder_hours"];
+    let store = null;
+    try { store = key && window.localStorage; } catch (_) { /* storage off */ }
+    if (store) {
+      const field = function (name) { return form.elements.namedItem(name); };
+      const remember = function () {
+        const v = {};
+        kept.forEach(function (name) { if (field(name)) v[name] = field(name).value; });
+        v.weekday = Array.prototype.filter.call(form.querySelectorAll("input[name=weekday]"), function (c) { return c.checked; })
+          .map(function (c) { return c.value; });
+        v.paused = !!(field("paused") && field("paused").checked);
+        try { store.setItem(key, JSON.stringify(v)); } catch (_) { /* full or off */ }
+      };
+      if (form.hasAttribute("data-restore")) {
+        let v = null;
+        try { v = JSON.parse(store.getItem(key) || "null"); } catch (_) { v = null; }
+        if (v) {
+          kept.forEach(function (name) {
+            const el = field(name);
+            if (!el || typeof v[name] !== "string" || v[name] === "") return;
+            // A list only takes a value it offers.
+            if (el.tagName === "SELECT" && !Array.prototype.some.call(el.options, function (o) { return o.value === v[name]; })) return;
+            el.value = v[name];
+          });
+          if (Array.isArray(v.weekday)) {
+            form.querySelectorAll("input[name=weekday]").forEach(function (c) { c.checked = v.weekday.indexOf(c.value) >= 0; });
+          }
+          if (field("paused")) field("paused").checked = !!v.paused;
+        }
+      }
+      form.addEventListener("input", remember);
+      form.addEventListener("change", remember);
+    }
     repeat.addEventListener("change", update);
     if (shared) shared.addEventListener("change", update);
     update();
@@ -246,6 +315,7 @@
               return;
             }
             region.innerHTML = fresh.innerHTML;
+            initPicks(region);
           });
         })
         .catch(function () { /* try again at the next change */ })
@@ -257,6 +327,7 @@
           }
         });
     };
+    liveRefresh = refresh;
     let events = null;
     const listen = function () {
       if (events) return;
@@ -294,6 +365,112 @@
       pending = true;
       if (!document.hidden) refresh();
     }, 5 * 60 * 1000);
+  }
+
+  // ---- hide paused tasks ----
+  // The box applies at once: it remembers the choice (the cookie the
+  // server reads) and refreshes the list, or loads the page without live
+  // updates.
+  const hideForm = document.querySelector("form[data-hide-paused]");
+  if (hideForm) {
+    hideForm.addEventListener("change", function (e) {
+      if (e.target.type !== "checkbox") return;
+      const secure = window.location.protocol === "https:" ? "; Secure" : "";
+      document.cookie = "tw_hide_paused=" + (e.target.checked ? "1; max-age=34560000" : "; max-age=0") +
+        "; path=/; SameSite=Lax" + secure;
+      e.target.defaultChecked = e.target.checked; // not an unsaved edit
+      // A ?paused= in the address (from submitting without scripts) would
+      // overrule the cookie.
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("paused")) {
+        url.searchParams.delete("paused");
+        window.history.replaceState(null, "", url.pathname + url.search);
+      }
+      if (liveRefresh) liveRefresh();
+      else hideForm.submit();
+    });
+  }
+
+  // ---- dragging tasks onto recipe books ----
+  // The Tasks page's book strip shows only where the main pointer isn't a
+  // finger (drag and drop doesn't work on touch screens); elsewhere the task's page has
+  // an "Add to a recipe book" list.
+  const strip = document.querySelector("[data-drop-books]");
+  if (strip && window.fetch && window.matchMedia && !window.matchMedia("(pointer: coarse)").matches) {
+    strip.hidden = false;
+    const status = strip.querySelector("[data-drop-status]");
+    let dragged = null; // the task row being dragged
+    const say = function (text, bad) {
+      status.textContent = text;
+      status.classList.toggle("err-text", !!bad);
+    };
+    document.addEventListener("dragstart", function (e) {
+      const row = e.target.closest && e.target.closest("li[data-task]");
+      if (!row) return;
+      dragged = row;
+      row.classList.add("dragging");
+      strip.classList.add("drag-on");
+      e.dataTransfer.effectAllowed = "copy";
+      e.dataTransfer.setData("text/plain", row.dataset.title);
+      say("");
+    });
+    document.addEventListener("dragend", function () {
+      if (dragged) dragged.classList.remove("dragging");
+      dragged = null;
+      strip.classList.remove("drag-on");
+      strip.querySelectorAll(".drop-over, .drop-no").forEach(function (b) { b.classList.remove("drop-over", "drop-no"); });
+    });
+    const target = function (e) {
+      return dragged && e.target.closest ? e.target.closest("[data-book]") : null;
+    };
+    // inBook: the dragged task is in that book already (data-books on its row).
+    const inBook = function (book) {
+      return (dragged.dataset.books || "").split(" ").indexOf(book.dataset.book) >= 0;
+    };
+    strip.addEventListener("dragover", function (e) {
+      const book = target(e);
+      if (!book) return;
+      if (inBook(book)) {
+        book.classList.add("drop-no");
+        say("“" + dragged.dataset.title + "” is already in " + book.dataset.name + ".");
+        return; // no preventDefault: no drop
+      }
+      e.preventDefault(); // allows the drop
+      e.dataTransfer.dropEffect = "copy";
+      book.classList.add("drop-over");
+    });
+    strip.addEventListener("dragleave", function (e) {
+      const book = target(e);
+      if (book && !book.contains(e.relatedTarget)) {
+        book.classList.remove("drop-over", "drop-no");
+        say("");
+      }
+    });
+    strip.addEventListener("drop", function (e) {
+      const book = target(e);
+      if (!book) return;
+      e.preventDefault();
+      const title = dragged.dataset.title;
+      const name = book.dataset.name;
+      const body = new URLSearchParams({ book: book.dataset.book });
+      say("Adding “" + title + "” to " + name + "…");
+      fetch("/tasks/" + dragged.dataset.task + "/book", { method: "POST", body: body, credentials: "same-origin", redirect: "manual" })
+        .then(function (res) {
+          // Success is a redirect back to the task; a problem is a message.
+          if (res.type === "opaqueredirect" || res.ok) {
+            say("Added “" + title + "” to " + name + ".");
+            if (liveRefresh) liveRefresh();
+            else window.location.reload();
+            return null;
+          }
+          // The page comes back with what went wrong in its error banner.
+          return res.text().then(function (html) {
+            const err = new DOMParser().parseFromString(html, "text/html").querySelector("main .err");
+            say(err ? err.textContent.trim() : "Couldn't add it.", true);
+          });
+        })
+        .catch(function () { say("Couldn't reach the server.", true); });
+    });
   }
 
   // ---- login cooldown ----

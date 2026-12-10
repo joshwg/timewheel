@@ -109,9 +109,11 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /tasks/{id}", s.user(s.updateTask))
 	m.HandleFunc("POST /tasks/{id}/complete", s.user(s.completeTask))
 	m.HandleFunc("POST /tasks/{id}/skip", s.user(s.skipTask))
+	m.HandleFunc("POST /tasks/{id}/postpone", s.user(s.postponeTask))
 	m.HandleFunc("POST /tasks/{id}/pause", s.user(s.pauseTask))
 	m.HandleFunc("POST /tasks/{id}/delete", s.user(s.deleteTask))
 	m.HandleFunc("POST /tasks/{id}/book", s.user(s.addTaskToBook))
+	m.HandleFunc("POST /tasks/{id}/book/remove", s.user(s.removeTaskFromBook))
 
 	m.HandleFunc("GET /books", s.user(s.booksPage))
 	m.HandleFunc("POST /books", s.user(s.createBook))
@@ -415,6 +417,7 @@ var messages = map[string]string{
 	"saved":     "Saved.",
 	"completed": "Marked done. On to the next one.",
 	"skipped":   "Skipped this time.",
+	"postponed": "Put off until tomorrow.",
 	"paused":    "Paused: no notifications until you resume it.",
 	"resumed":   "Resumed.",
 	"deleted":   "Deleted.",
@@ -429,6 +432,7 @@ var messages = map[string]string{
 	"book":      "Recipe book created. Add tasks to it below.",
 	"imported":  "Imported. Its tasks are paused: turn them on all at once or one at a time.",
 	"added":     "Added to the recipe book.",
+	"unbooked":  "Taken out of the recipe book. The task stays.",
 	"removed":   "Taken out of the book. Its task stays.",
 	"turnedon":  "Turned on.",
 	"turnedoff": "Paused.",
@@ -495,7 +499,41 @@ func clockFuncs(h24 bool) template.FuncMap {
 			return tasks.FormatWhen(*t, tz, h24)
 		},
 		"describe": func(t store.Task) string { return t.Rule.Describe(h24) },
+		// timeChoices are the task form's times of day, every
+		// config.TimeChoiceMinutes, with cur ("HH:MM") among them.
+		"timeChoices": func(cur string) []timeChoice { return timeChoices(cur, h24) },
 	}
+}
+
+// timeChoice is one time of day in the task form's list.
+type timeChoice struct {
+	Value    string // "18:30"
+	Label    string // "6:30 PM", or "18:30" on a 24-hour clock
+	Selected bool
+}
+
+// timeChoices lists the day's times every config.TimeChoiceMinutes. A
+// current time between them (set in the app, or before the list) is
+// listed in its place, so editing a task keeps it.
+func timeChoices(cur string, h24 bool) []timeChoice {
+	at, err := schedule.ParseTimeOfDay(cur)
+	if err != nil {
+		at = -1
+	}
+	var out []timeChoice
+	add := func(m int) {
+		out = append(out, timeChoice{Value: fmt.Sprintf("%02d:%02d", m/60, m%60), Label: schedule.FormatTimeOfDay(m, h24), Selected: m == at})
+	}
+	for m := 0; m < 24*60; m += config.TimeChoiceMinutes {
+		if at > m-config.TimeChoiceMinutes && at < m && at%config.TimeChoiceMinutes != 0 {
+			add(at)
+		}
+		add(m)
+	}
+	if at > 24*60-config.TimeChoiceMinutes && at%config.TimeChoiceMinutes != 0 {
+		add(at)
+	}
+	return out
 }
 
 var funcs = template.FuncMap{
@@ -509,6 +547,13 @@ var funcs = template.FuncMap{
 	},
 	"date":   func(t time.Time) string { return t.Format("2006-01-02") },
 	"status": func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
+	"canPostpone": func(t store.Task, now time.Time) bool {
+		_, ok := tasks.PostponeTo(t, now)
+		return ok
+	},
+	"canEditBook": func(u *store.User, b store.Book) bool {
+		return u != nil && tasks.CanEditBook(*u, b)
+	},
 	"canDelete": func(u *store.User, t store.Task) bool {
 		return u != nil && tasks.CanDelete(*u, t)
 	},
@@ -538,7 +583,17 @@ var funcs = template.FuncMap{
 	},
 	"timeOfDay": schedule.FormatTimeOfDay,
 	// row bundles a task with the time for the home page's row template.
-	"row": func(t store.Task, now time.Time) rowData { return rowData{T: t, Now: now} },
+	"row": func(t store.Task, now time.Time, books map[int64][]store.BookLink) rowData {
+		return rowData{T: t, Now: now, Books: books[t.ID]}
+	},
+	// bookNames lists the books' names: "Yard, Spring".
+	"bookNames": func(links []store.BookLink) string {
+		names := make([]string, len(links))
+		for i, l := range links {
+			names[i] = l.Book.Name
+		}
+		return strings.Join(names, ", ")
+	},
 	// activityIn bundles activity rows with the zone to show their times in.
 	"activityIn": func(rows []activityRow, tz string) activityView { return activityView{Rows: rows, TZ: tz} },
 	// devicesAt bundles devices with where their forms post, for the devices template.
@@ -567,8 +622,9 @@ type devicesView struct {
 
 // rowData is what the home page's row template gets.
 type rowData struct {
-	T   store.Task
-	Now time.Time
+	T     store.Task
+	Now   time.Time
+	Books []store.BookLink // the recipe books holding it
 }
 
 // relative says roughly how far away a duration is.

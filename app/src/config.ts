@@ -17,8 +17,15 @@ export const REFRESH_EVERY_MS = 60_000;
 // How many of today's activity entries the task list shows (as the website).
 export const TODAY_SHOWN = 15;
 
-// The Android notification channel and the category with the Done button;
+// The Android notification channel and the category with the Done,
+// Tomorrow and Skip buttons;
 // the server sends pushes with these ids (server/internal/notify/push.go).
 export const NOTIFICATION_CHANNEL = 'reminders';
 export const NOTIFICATION_CATEGORY = 'task';
 export const ACTION_DONE = 'done';
+export const ACTION_POSTPONE = 'postpone';
+export const ACTION_SKIP = 'skip';
+
+// The step of the task form's list of times of day (as the website's,
+// server/internal/config TimeChoiceMinutes).
+export const TIME_STEP_MINUTES = 15;

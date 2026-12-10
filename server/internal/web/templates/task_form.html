@@ -3,7 +3,8 @@
 <p class="crumbs"><a href="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/{{end}}">← Back</a></p>
 <h1>{{.Title}}{{with .Data.For}} <small class="hint">for {{.Name}}</small>{{end}}</h1>
 {{with .Data.For}}<p class="msg admin-note">You're acting as an administrator: {{.Name}} will be notified of this change.</p>{{end}}
-<form method="post" action="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/tasks{{end}}" class="card task-form" id="task-form">
+<form method="post" action="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/tasks{{end}}" class="card task-form" id="task-form"
+  {{- if and (not .Data.ID) .User}} data-remember="tw-new-task-{{.User.ID}}"{{if not .Err}} data-restore{{end}}{{end}}>
   {{if not .Data.ID}}{{with .Data.For}}<input type="hidden" name="for" value="{{.ID}}">{{end}}{{end}}
   <label>Title <input name="title" value="{{$in.Title}}" maxlength="120" required autofocus placeholder="e.g. Change the furnace filter"></label>
   <label>Notes <small class="hint">(optional, included in notifications)</small>
@@ -22,8 +23,9 @@
       <label data-show="daily weekly monthly yearly">Every
         <span class="every"><input name="every" type="number" min="1" max="100" value="{{$in.Every}}"> <span id="every-unit">weeks</span></span>
       </label>
-      <label>At {{if and $.User $.User.Clock24}}<input name="time" type="text" value="{{$in.Time}}" required inputmode="numeric"
-        pattern="([01]?[0-9]|2[0-3]):[0-5][0-9]" placeholder="18:30" title="24-hour time, HH:MM" class="clock24">{{else}}<input name="time" type="time" value="{{$in.Time}}" required>{{end}}</label>
+      <label>At <select name="time" class="time-choice" required>
+        {{range timeChoices $in.Time}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+      </select></label>
       <label><span id="start-label">Starting</span> <input name="start" type="date" value="{{$in.Start}}" required></label>
     </div>
     <div class="weekdays" data-show="weekly" role="group" aria-label="Days of the week">

@@ -19,7 +19,7 @@ import (
 const ExpoPushURL = "https://exp.host/--/api/v2/push/send"
 
 // PushCategory is the notification category the app registers, which
-// gives task notifications a "Done" button.
+// gives task notifications Done, Tomorrow and Skip buttons.
 const PushCategory = "task"
 
 // PushChannelID is the Android notification channel the app creates.

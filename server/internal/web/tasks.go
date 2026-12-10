@@ -17,13 +17,21 @@ import (
 // ---- home: the task list ----
 
 type homeData struct {
-	Due      []store.Task // announced or overdue
-	Upcoming []store.Task
-	Inactive []store.Task // paused or finished
-	Q        string       // the search: titles containing it
-	When     string       // the upcoming list's timeframe (tasks.Timeframes)
-	Frames   []frameLink
-	Any      bool // the user has tasks at all, before searching
+	// Books are the user's recipe books, to drag tasks onto; InBooks the
+	// books that hold each task.
+	Books   []store.Book
+	InBooks map[int64][]store.BookLink
+	// HidePaused leaves paused tasks out (the "Hide paused tasks" box,
+	// remembered in a cookie); PausedHidden is how many it left out.
+	HidePaused   bool
+	PausedHidden int
+	Due          []store.Task // announced or overdue
+	Upcoming     []store.Task
+	Inactive     []store.Task // paused or finished
+	Q            string       // the search: titles containing it
+	When         string       // the upcoming list's timeframe (tasks.Timeframes)
+	Frames       []frameLink
+	Any          bool // the user has tasks at all, before searching
 	// A search shows a few matches at first: Shown of Total.
 	Shown, Total int
 	AllURL       string // shows every match; "" when the search is too short
@@ -41,6 +49,11 @@ type frameLink struct {
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	s.renderHome(w, r, http.StatusOK, "")
+}
+
+// renderHome shows the Tasks page; errMsg, when set, says what went wrong.
+func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
 	u := currentUser(r)
 	list, err := s.cfg.Store.VisibleTasks(u)
 	if err != nil {
@@ -48,7 +61,18 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := homeData{Q: strings.TrimSpace(r.URL.Query().Get("q")), When: r.URL.Query().Get("when"), Any: len(list) > 0,
-		MinChars: config.TaskSearchAllMinChars}
+		MinChars: config.TaskSearchAllMinChars, HidePaused: hidePaused(w, r)}
+	if d.HidePaused {
+		kept := list[:0:0]
+		for _, t := range list {
+			if t.State.Paused {
+				d.PausedHidden++
+			} else {
+				kept = append(kept, t)
+			}
+		}
+		list = kept
+	}
 	for _, f := range tasks.Timeframes {
 		v := url.Values{}
 		if d.Q != "" {
@@ -79,6 +103,18 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 		}
 		d.AllURL = "/?" + v.Encode()
 	}
+	ids := make([]int64, len(shown))
+	for i, t := range shown {
+		ids[i] = t.ID
+	}
+	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, ids); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if d.Books, err = s.cfg.Store.Books(u, "", false, config.BookSearchResults); err != nil {
+		s.serverError(w, err)
+		return
+	}
 	for _, t := range shown {
 		switch tasks.Status(t, now) {
 		case "due", "overdue":
@@ -89,15 +125,37 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 			d.Inactive = append(d.Inactive, t)
 		}
 	}
-	s.render(w, r, http.StatusOK, "home", page{Title: "Tasks", Data: d})
+	s.render(w, r, status, "home", page{Title: "Tasks", Err: errMsg, Data: d})
+}
+
+// hidePausedCookie remembers the Tasks page's "Hide paused tasks" box in
+// this browser.
+const hidePausedCookie = "tw_hide_paused"
+
+// hidePaused reports whether the Tasks page hides paused tasks: as the
+// box's form says (?paused=hide or show, remembered for next time), else
+// as last remembered.
+func hidePaused(w http.ResponseWriter, r *http.Request) bool {
+	if v := r.URL.Query()["paused"]; len(v) > 0 && r.Method == http.MethodGet {
+		hide := v[len(v)-1] == "hide" // the box's value comes after the hidden "show"
+		c := &http.Cookie{Name: hidePausedCookie, Value: "1", Path: "/", MaxAge: 400 * 24 * 3600, SameSite: http.SameSiteLaxMode}
+		if !hide {
+			c.MaxAge = -1
+		}
+		http.SetCookie(w, c)
+		return hide
+	}
+	c, err := r.Cookie(hidePausedCookie)
+	return err == nil && c.Value == "1"
 }
 
 // ---- one task ----
 
 type taskData struct {
-	Task   store.Task
-	Events []store.Event
-	Books  []store.Book // the user's recipe books, to add the task to
+	Task    store.Task
+	Events  []store.Event
+	InBooks []store.BookLink // the recipe books holding it
+	Books   []store.Book     // the user's other recipe books, to add it to
 }
 
 // loadTask finds the {id} task the user may see, answering 404 otherwise.
@@ -119,21 +177,41 @@ func (s *Server) loadTask(w http.ResponseWriter, r *http.Request) (store.Task, b
 }
 
 func (s *Server) taskPage(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadTask(w, r)
-	if !ok {
-		return
+	if t, ok := s.loadTask(w, r); ok {
+		s.renderTask(w, r, http.StatusOK, t, "")
 	}
+}
+
+// renderTask shows a task's page; errMsg, when set, says what went wrong.
+func (s *Server) renderTask(w http.ResponseWriter, r *http.Request, status int, t store.Task, errMsg string) {
 	events, err := s.cfg.Store.Events(t.ID, config.TaskHistoryShown)
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	books, err := s.cfg.Store.Books(currentUser(r), "", false, config.BookSearchResults)
+	u := currentUser(r)
+	d := taskData{Task: t, Events: events}
+	links, err := s.cfg.Tasks.BooksOf(u, []int64{t.ID})
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "task", page{Title: t.Title, Nav: "home", Data: taskData{Task: t, Events: events, Books: books}})
+	d.InBooks = links[t.ID]
+	books, err := s.cfg.Store.Books(u, "", false, config.BookSearchResults)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	in := map[int64]bool{}
+	for _, l := range d.InBooks {
+		in[l.Book.ID] = true
+	}
+	for _, b := range books {
+		if !in[b.ID] {
+			d.Books = append(d.Books, b)
+		}
+	}
+	s.render(w, r, status, "task", page{Title: t.Title, Nav: "home", Err: errMsg, Data: d})
 }
 
 // ---- the task form ----
@@ -345,10 +423,35 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, msg string, fn func
 	case err == nil:
 		redirect(w, r, back(r, t.ID), msg)
 	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrForbidden), errors.Is(err, store.ErrConflict), errors.As(err, &inv):
-		http.Error(w, err.Error(), http.StatusConflict)
+		s.taskProblem(w, r, t.ID, http.StatusConflict, err.Error())
 	default:
 		s.serverError(w, err)
 	}
+}
+
+// taskProblem shows the page an action on task id came from (see back)
+// again, with what went wrong.
+func (s *Server) taskProblem(w http.ResponseWriter, r *http.Request, id int64, status int, msg string) {
+	msg = sentence(msg)
+	if back(r, id) == "/" {
+		s.renderHome(w, r, status, msg)
+		return
+	}
+	t, err := s.cfg.Tasks.Get(currentUser(r), id)
+	if err != nil { // gone meanwhile
+		s.renderHome(w, r, status, msg)
+		return
+	}
+	s.renderTask(w, r, status, t, msg)
+}
+
+// sentence makes an error message a sentence: capital first, full stop.
+func sentence(msg string) string {
+	msg = upperFirst(strings.TrimSpace(msg))
+	if msg != "" && !strings.ContainsAny(msg[len(msg)-1:], ".!?") {
+		msg += "."
+	}
+	return msg
 }
 
 func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
@@ -360,6 +463,12 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
 func (s *Server) skipTask(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "skipped", func(u store.User, id int64) error {
 		return s.cfg.Tasks.Skip(u, id, r.PostFormValue("note"))
+	})
+}
+
+func (s *Server) postponeTask(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "postponed", func(u store.User, id int64) error {
+		return s.cfg.Tasks.Postpone(u, id, r.PostFormValue("note"))
 	})
 }
 
@@ -379,7 +488,7 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.cfg.Tasks.Delete(currentUser(r), t.ID); err != nil {
 		if errors.Is(err, tasks.ErrForbidden) {
-			http.Error(w, err.Error(), http.StatusForbidden)
+			s.taskProblem(w, r, t.ID, http.StatusForbidden, err.Error())
 			return
 		}
 		s.serverError(w, err)

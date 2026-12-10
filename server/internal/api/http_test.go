@@ -299,6 +299,48 @@ func TestAppFlow(t *testing.T) {
 		t.Fatal("no push sent")
 	}
 
+	// Now due: the website's list offers Done, Tomorrow and Skip.
+	annWeb := e.browser("ann")
+	res, err := annWeb.Get(e.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	for _, want := range []string{"/complete", "/postpone", "/skip"} {
+		if !strings.Contains(string(b), fmt.Sprintf(`action="/tasks/%d%s"`, created.Task.ID, want)) {
+			t.Fatalf("due task's row lacks %s:\n%s", want, b)
+		}
+	}
+
+	// Put off until tomorrow, from the app: upcoming again, at tomorrow's time.
+	var put struct {
+		Task   api.TaskJSON
+		Events []api.EventJSON
+	}
+	if code := e.call("GET", "/api/v1/tasks/"+itoa(created.Task.ID), tok, nil, &put); code != 200 || !put.Task.CanPostpone {
+		t.Fatalf("due task: %d can_postpone=%v", code, put.Task.CanPostpone)
+	}
+	if code := e.call("POST", "/api/v1/tasks/"+itoa(created.Task.ID)+"/postpone", tok, map[string]string{"note": "busy"}, &put); code != 200 {
+		t.Fatalf("postpone: %d", code)
+	}
+	if want := soon.AddDate(0, 0, 1).Format("2006-01-02 15:04"); put.Task.Status != "upcoming" || put.Task.CanPostpone ||
+		put.Task.DueAt.In(mustLoc(t)).Format("2006-01-02 15:04") != want || put.Events[0].Kind != "postponed" || put.Events[0].Note != "busy" {
+		t.Fatalf("after postpone (want due %s): %+v %+v", want, put.Task, put.Events[0])
+	}
+	if code := e.call("POST", "/api/v1/tasks/"+itoa(created.Task.ID)+"/postpone", tok, nil, nil); code != 422 {
+		t.Fatalf("postponing again: %d", code)
+	}
+	// And from the website, refused the same way.
+	res, err = annWeb.PostForm(e.srv.URL+"/tasks/"+itoa(created.Task.ID)+"/postpone", url.Values{"back": {"list"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict {
+		t.Fatalf("website postponing again: %s", res.Status)
+	}
+
 	var done struct {
 		Task   api.TaskJSON
 		Events []api.EventJSON
@@ -380,7 +422,7 @@ func TestRecipeBooks(t *testing.T) {
 		t.Fatalf("add to book: %s %s", res.Status, body)
 	}
 	if res, body = post(ann, taskPath+"/book", url.Values{"book": {bookID}}); res.StatusCode != http.StatusConflict ||
-		!strings.Contains(body, "already in Pool care") {
+		!strings.Contains(body, `<p class="err" role="alert">“Skim pool” is already in the recipe book “Pool care”.</p>`) {
 		t.Fatalf("add twice: %s %s", res.Status, body)
 	}
 	// Same name again: refused, with the form refilled.
@@ -394,7 +436,7 @@ func TestRecipeBooks(t *testing.T) {
 		if res.StatusCode != 200 || !strings.Contains(string(b), "Pool care") {
 			t.Fatalf("GET %s: %s\n%s", p, res.Status, b)
 		}
-		if p == "/books" && !strings.Contains(string(b), "<li>Skim pool</li>") {
+		if p == "/books" && !strings.Contains(string(b), `<li><a href="`+taskPath+`">Skim pool</a></li>`) {
 			t.Fatalf("book tree doesn't list its task:\n%s", b)
 		}
 	}
@@ -855,6 +897,35 @@ func TestClock24(t *testing.T) {
 	if s, p := schedule(), home(); s != "Every day at 6:30 PM" || !strings.Contains(p, ", 6:30 PM</") {
 		t.Fatalf("AM/PM: %q\n%s", s, p)
 	}
+	// The task form's times: a list every 15 minutes, on the user's clock.
+	form := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return string(b)
+	}
+	if f := form("/tasks/new"); !strings.Contains(f, `<option value="00:00">12:00 AM</option>`) ||
+		!strings.Contains(f, `<option value="09:00" selected>9:00 AM</option>`) || !strings.Contains(f, `<option value="23:45">11:45 PM</option>`) ||
+		strings.Count(f, "<option value=\"") < 96 {
+		t.Fatalf("new task's times:\n%s", f)
+	}
+	var odd struct{ Task api.TaskJSON }
+	e.call("POST", "/api/v1/tasks", token, map[string]any{"title": "Odd time", "repeat": "daily", "time": "10:49"}, &odd)
+	// A new task's form remembers its settings in the browser; editing doesn't.
+	if f := form("/tasks/new"); !strings.Contains(f, `data-remember="tw-new-task-`) || !strings.Contains(f, "data-restore") {
+		t.Fatalf("new task form isn't remembered:\n%s", f)
+	}
+	if f := form(fmt.Sprintf("/tasks/%d/edit", odd.Task.ID)); strings.Contains(f, "data-remember") {
+		t.Fatalf("edit form is remembered:\n%s", f)
+	}
+	if f := form(fmt.Sprintf("/tasks/%d/edit", odd.Task.ID)); !strings.Contains(f, `<option value="10:45">10:45 AM</option><option value="10:49" selected>10:49 AM</option><option value="11:00">11:00 AM</option>`) {
+		t.Fatalf("a time between the steps:\n%s", f)
+	}
+	e.call("DELETE", fmt.Sprintf("/api/v1/tasks/%d", odd.Task.ID), token, nil, nil)
 	var me struct{ User api.UserJSON }
 	if code := e.call("PUT", "/api/v1/me", token, map[string]any{"clock24": true}, &me); code != 200 || !me.User.Clock24 {
 		t.Fatalf("turning on the 24-hour clock: %d %+v", code, me)
@@ -862,6 +933,9 @@ func TestClock24(t *testing.T) {
 	if s, p := schedule(), home(); s != "Every day at 18:30" || !strings.Contains(p, "Every day at 18:30") ||
 		!strings.Contains(p, ", 18:30</") || strings.Contains(p, " PM") {
 		t.Fatalf("24-hour: %q\n%s", s, p)
+	}
+	if f := form("/tasks/new"); !strings.Contains(f, `<option value="18:30">18:30</option>`) || strings.Contains(f, " PM</option>") {
+		t.Fatalf("24-hour times:\n%s", f)
 	}
 }
 
@@ -934,4 +1008,150 @@ func TestLiveUpdates(t *testing.T) {
 		t.Fatalf("live refresh: %v %v %q", res.Status, err, res.Header.Get("Set-Cookie"))
 	}
 	res.Body.Close()
+}
+
+// TestTasksInBooks: the Tasks page marks the tasks in recipe books and
+// offers the books to drag onto; a task's page adds it only to books it
+// isn't in, and takes it out; a book's page adds several at once.
+func TestTasksInBooks(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	post := func(path string, v url.Values) string {
+		t.Helper()
+		res, err := ann.PostForm(e.srv.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusSeeOther {
+			t.Fatalf("POST %s: %s\n%s", path, res.Status, b)
+		}
+		return strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	}
+	page := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return string(b)
+	}
+	task := func(title string) string {
+		return post("/tasks", url.Values{"title": {title}, "repeat": {"daily"}, "time": {"09:00"}, "timezone": {"America/Denver"}})
+	}
+	mow, water, weed := task("Mow"), task("Water"), task("Weed")
+	yard := post("/books", url.Values{"name": {"Yard"}})
+	spring := post("/books", url.Values{"name": {"Spring"}})
+	id := func(path string) string { return path[strings.LastIndex(path, "/")+1:] }
+
+	home := page("/")
+	if !strings.Contains(home, `data-drop-books`) || !strings.Contains(home, `data-book="`+id(yard)+`" data-name="Yard"`) ||
+		!strings.Contains(home, `data-task="`+id(mow)+`"`) || strings.Contains(home, `class="in-books"`) {
+		t.Fatalf("Tasks page before any task is in a book:\n%s", home)
+	}
+
+	// From the task's page: only books it isn't in; Add disabled once in all.
+	post(mow+"/book", url.Values{"book": {id(yard)}})
+	b := page(mow)
+	if strings.Contains(b, `<option value="`+id(yard)+`">`) || !strings.Contains(b, `<option value="`+id(spring)+`">`) ||
+		!strings.Contains(b, `href="/books/`+id(yard)+`">Yard</a>`) {
+		t.Fatalf("task page in Yard:\n%s", b)
+	}
+	post(mow+"/book", url.Values{"book": {id(spring)}})
+	if b := page(mow); !strings.Contains(b, "It's in all your recipe books") || !strings.Contains(b, `<button class="ghost" disabled>Add</button>`) {
+		t.Fatalf("task page in every book:\n%s", b)
+	}
+	if b := page("/"); !strings.Contains(b, `title="In recipe books: Spring, Yard"`) {
+		t.Fatalf("Tasks page doesn't mark Mow:\n%s", b)
+	}
+	post(mow+"/book/remove", url.Values{"book": {id(yard)}})
+	if b := page(mow); !strings.Contains(b, `<option value="`+id(yard)+`">`) {
+		t.Fatalf("after taking it out of Yard:\n%s", b)
+	}
+
+	// From the book's page: several at once.
+	post(yard+"/recipes", url.Values{"task": {id(water), id(weed)}})
+	b = page(yard)
+	if !strings.Contains(b, ">Water</a>") || !strings.Contains(b, ">Weed</a>") || !strings.Contains(b, `name="task" value="`+id(mow)+`"`) ||
+		!strings.Contains(b, `data-track-changes`) || !strings.Contains(b, `data-save>Save`) {
+		t.Fatalf("book page after adding two:\n%s", b)
+	}
+
+	// Recipes link to their tasks, on the book's page and in the books tree.
+	if b := page(yard); !strings.Contains(b, `<a class="title" href="`+water+`">Water</a>`) {
+		t.Fatalf("book page doesn't link its tasks:\n%s", b)
+	}
+	if b := page("/books"); !strings.Contains(b, `<li><a href="`+water+`">Water</a></li>`) {
+		t.Fatalf("books tree doesn't link the tasks:\n%s", b)
+	}
+
+	// The app sees the same, and adds several at once too.
+	app := e.appLogin("ann")
+	var bk struct{ Book api.BookJSON }
+	if code := e.call("POST", "/api/v1/books/"+id(spring)+"/recipes", app, map[string]any{"task_ids": []json.RawMessage{json.RawMessage(id(water)), json.RawMessage(id(weed))}}, &bk); code != 200 ||
+		len(bk.Book.Recipes) != 3 {
+		t.Fatalf("app adding two to Spring: %d %+v", code, bk.Book)
+	}
+	var got struct{ Tasks []api.TaskJSON }
+	e.call("GET", "/api/v1/tasks", app, nil, &got)
+	in := map[string]string{}
+	for _, tk := range got.Tasks {
+		var names []string
+		for _, bk := range tk.Books {
+			names = append(names, bk.Name)
+		}
+		in[tk.Title] = strings.Join(names, ",")
+	}
+	if in["Mow"] != "Spring" || in["Water"] != "Spring,Yard" || in["Weed"] != "Spring,Yard" {
+		t.Fatalf("app's view of the books: %v", in)
+	}
+}
+
+// TestHidePausedTasks: the Tasks page's box hides paused tasks, and the
+// browser remembers it.
+func TestHidePausedTasks(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	get := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		page, _, _ := strings.Cut(string(b), `<section class="today"`) // not today's activity
+		return page
+	}
+	for _, title := range []string{"Sweep", "Polish silver"} {
+		res, err := ann.PostForm(e.srv.URL+"/tasks", url.Values{"title": {title}, "repeat": {"daily"}, "time": {"09:00"}, "timezone": {"America/Denver"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if title == "Polish silver" {
+			path := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+			res, _ = ann.PostForm(e.srv.URL+path+"/pause", url.Values{"paused": {"1"}})
+			res.Body.Close()
+		}
+	}
+	if b := get("/"); !strings.Contains(b, "Polish silver") || strings.Contains(b, "paused task hidden") {
+		t.Fatalf("shown by default:\n%s", b)
+	}
+	if b := get("/?paused=show&paused=hide"); strings.Contains(b, "Polish silver") || !strings.Contains(b, "1 paused task hidden.") ||
+		!strings.Contains(b, "Sweep") || !strings.Contains(b, `value="hide" checked`) {
+		t.Fatalf("hidden:\n%s", b)
+	}
+	if b := get("/"); strings.Contains(b, "Polish silver") {
+		t.Fatalf("the choice isn't remembered:\n%s", b)
+	}
+	if b := get("/?paused=show"); !strings.Contains(b, "Polish silver") {
+		t.Fatalf("shown again:\n%s", b)
+	}
+	if b := get("/"); !strings.Contains(b, "Polish silver") {
+		t.Fatalf("showing isn't remembered:\n%s", b)
+	}
 }

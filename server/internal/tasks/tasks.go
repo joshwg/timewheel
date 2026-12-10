@@ -1,13 +1,14 @@
 // Package tasks is what can be done with tasks, for the website and the
 // app's API alike: who may see and change a task, creating and editing
-// one from a person's input, marking an occurrence done or skipped,
-// pausing, and the reminder loop that announces due tasks and repeats the
+// one from a person's input, marking an occurrence done or skipped or
+// putting it off until tomorrow, pausing, and the reminder loop that announces due tasks and repeats the
 // reminder until someone acts.
 //
 // An occurrence's life: upcoming (DueAt set, NotifiedAt nil) → due (the
 // loop announced it: NotifiedAt set, follow-up reminders every
 // ReminderIntervalHours up to ReminderMax) → done or skipped by a person,
-// or missed when the next occurrence comes round first. Each move goes to
+// or missed when the next occurrence comes round first. A person may also
+// put it off until tomorrow, which makes it upcoming again. Each move goes to
 // the task's history.
 package tasks
 
@@ -358,6 +359,55 @@ func (s *Service) Complete(u store.User, id int64, note string) error {
 // Skip passes over the current occurrence without doing it.
 func (s *Service) Skip(u store.User, id int64, note string) error {
 	return s.finish(u, id, store.EventSkipped, note)
+}
+
+// PostponeTo says when Postpone would move t's current occurrence: to
+// tomorrow (in the task's time zone), at the time of day it was due.
+// ok is false when there is nothing due, or it isn't due until tomorrow
+// or later anyway.
+func PostponeTo(t store.Task, now time.Time) (time.Time, bool) {
+	if t.State.DueAt == nil {
+		return time.Time{}, false
+	}
+	loc := loadLocation(t.Timezone)
+	due, today := t.State.DueAt.In(loc), now.In(loc)
+	to := time.Date(today.Year(), today.Month(), today.Day()+1, due.Hour(), due.Minute(), 0, 0, loc)
+	return to, to.After(due)
+}
+
+// Postpone puts the task's current occurrence off until tomorrow at the
+// same time of day (see PostponeTo). It is announced again then, with its
+// reminders starting over. An occurrence of a repeating task that falls
+// before then is absorbed into it, not missed.
+func (s *Service) Postpone(u store.User, id int64, note string) error {
+	note = strings.TrimSpace(note)
+	if utf8.RuneCountInString(note) > config.TaskEventNoteMaxLength {
+		return invalid("note must be at most %d characters", config.TaskEventNoteMaxLength)
+	}
+	for range 3 { // retry if the reminder loop changes it meanwhile
+		t, err := s.Get(u, id)
+		if err != nil {
+			return err
+		}
+		if t.State.DueAt == nil {
+			return ErrNothingDue
+		}
+		now := s.now()
+		to, ok := PostponeTo(t, now)
+		if !ok {
+			return invalid("%s isn't due until tomorrow or later anyway", quote(t.Title))
+		}
+		next := store.TaskState{DueAt: &to, Paused: t.State.Paused}
+		err = s.Store.SetTaskState(id, t.State, next, now,
+			store.Event{UserID: &u.ID, Kind: store.EventPostponed, DueAt: &to, Note: note, At: now})
+		if err == nil {
+			s.TellOwner(u, t.OwnerID, t.FamilyID, "put off the task "+quote(t.Title)+" until tomorrow", fmt.Sprintf("/tasks/%d", t.ID))
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	return store.ErrConflict
 }
 
 func (s *Service) finish(u store.User, id int64, kind, note string) error {

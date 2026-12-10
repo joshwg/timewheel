@@ -157,6 +157,7 @@ const (
 	EventReminded  = "reminded"
 	EventCompleted = "completed"
 	EventSkipped   = "skipped"
+	EventPostponed = "postponed" // put off until tomorrow; DueAt is the new time
 	EventMissed    = "missed"
 	EventPaused    = "paused"
 	EventResumed   = "resumed"

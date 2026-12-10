@@ -476,3 +476,135 @@ func TestRemindersUseEachPersonsClock(t *testing.T) {
 		t.Errorf("FormatWhen 24h = %q", got)
 	}
 }
+
+func TestPostponeUntilTomorrow(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.svc.Create(f.ann, Input{Title: "Trash", Repeat: "weekly", Weekdays: []int{4}, Time: "07:00",
+		ReminderMax: 2, ReminderHrs: 1}) // Thursdays
+	var inv *InvalidError
+	if err := f.svc.Postpone(f.ann, id, ""); !errors.As(err, &inv) { // on Tuesday: not due till Thursday
+		t.Fatalf("postponing an occurrence two days off: %v, want refused", err)
+	}
+
+	f.advance(47 * time.Hour) // Thu 07:00: announced
+	f.advance(time.Hour)      // 08:00: a reminder
+	if got := f.rec.take(); len(got) != 2 {
+		t.Fatalf("sent %v", got)
+	}
+	if err := f.svc.Postpone(f.ann, id, "bins full"); err != nil {
+		t.Fatal(err)
+	}
+	st := f.task(id).State
+	if st.DueAt.Day() != 11 || st.DueAt.Hour() != 7 || st.NotifiedAt != nil || st.RemindersSent != 0 {
+		t.Fatalf("after postponing: %+v, want Fri 07:00, not yet announced", st)
+	}
+	if err := f.svc.Postpone(f.ann, id, ""); !errors.As(err, &inv) {
+		t.Fatalf("postponing twice in a day: %v, want refused", err)
+	}
+	evs, _ := f.st.Events(id, 1)
+	if e := evs[0]; e.Kind != store.EventPostponed || e.Note != "bins full" || e.DueAt.Day() != 11 {
+		t.Fatalf("history %+v", e)
+	}
+
+	f.advance(23 * time.Hour) // Fri 07:00: announced again
+	if got := f.rec.take(); len(got) != 1 || got[0] != "ann: Trash" {
+		t.Fatalf("Friday sent %v", got)
+	}
+	if err := f.svc.Complete(f.ann, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.task(id).State.DueAt; got.Day() != 17 {
+		t.Fatalf("next due %v, want Thu Dec 17", got)
+	}
+}
+
+func TestPostponeDailyAbsorbsTomorrowAndSkipCloses(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.svc.Create(f.ann, Input{Title: "Pills", Repeat: "daily", Time: "09:00"})
+	f.advance(time.Hour) // 09:00 announced
+	f.rec.take()
+	if err := f.svc.Postpone(f.ann, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(24 * time.Hour) // tomorrow 09:00: one announcement, nothing missed
+	if got := f.rec.take(); len(got) != 1 {
+		t.Fatalf("sent %v", got)
+	}
+	// Skip: not doing it; the occurrence closes without being done.
+	if err := f.svc.Skip(f.ann, id, "out of town"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.task(id).State; got.DueAt.Day() != 10 || got.NotifiedAt != nil {
+		t.Fatalf("after skip %+v, want Dec 10 upcoming", got)
+	}
+	evs, _ := f.st.Events(id, 10)
+	kinds := []string{}
+	for _, e := range evs {
+		kinds = append(kinds, e.Kind)
+	}
+	if got := strings.Join(kinds, ","); got != "skipped,notified,postponed,notified,created" {
+		t.Fatalf("history %s", got)
+	}
+}
+
+// TestTaskInSeveralBooks: a task can be in any number of books; each
+// person sees the books they may see; taking it out of one leaves it in
+// the others.
+func TestTaskInSeveralBooks(t *testing.T) {
+	f := newFixture(t)
+	yard := f.bookWith(f.ann, BookInput{Name: "Yard"})
+	spring := f.bookWith(f.ann, BookInput{Name: "Spring"})
+	carls := f.bookWith(f.carl, BookInput{Name: "Carl's"})
+	shared := daily("Mow")
+	shared.Shared = true
+	mow, _ := f.svc.Create(f.ann, shared)
+	water, _ := f.svc.Create(f.ann, daily("Water"))
+
+	if n, err := f.svc.AddTasks(f.ann, yard, []int64{mow, water}); err != nil || n != 2 {
+		t.Fatalf("adding two: %d, %v", n, err)
+	}
+	if err := f.svc.AddTask(f.ann, spring, mow); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.AddTasks(f.ann, spring, []int64{water, mow}); n != 1 || !isInvalid(err, "already in") {
+		t.Fatalf("adding one already there: %d, %v", n, err)
+	}
+	if err := f.svc.AddTask(f.carl, carls, mow); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("carl adding a task he can't see: %v", err)
+	}
+
+	names := func(u store.User, id int64) string {
+		t.Helper()
+		got, err := f.svc.BooksOf(u, []int64{mow, water})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, l := range got[id] {
+			out = append(out, l.Book.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := names(f.ann, mow); got != "Spring,Yard" {
+		t.Fatalf("ann sees mow in %q", got)
+	}
+	if got := names(f.bob, mow); got != "Spring,Yard" { // the family's books
+		t.Fatalf("bob sees mow in %q", got)
+	}
+	if got := names(f.carl, mow); got != "" {
+		t.Fatalf("carl sees mow in %q", got)
+	}
+
+	if err := f.svc.RemoveTaskFromBook(f.bob, yard, mow); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RemoveTaskFromBook(f.bob, yard, mow); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("taking it out twice: %v", err)
+	}
+	if got := names(f.ann, mow); got != "Spring" {
+		t.Fatalf("after taking it out of Yard: %q", got)
+	}
+	if err := f.svc.RemoveTaskFromBook(f.carl, spring, water); !errors.Is(err, ErrBookForbidden) && !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("carl changing ann's book: %v", err)
+	}
+}

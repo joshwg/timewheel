@@ -63,12 +63,13 @@ const bookCols = `b.id, b.owner_id, b.family_id, b.name, b.description, b.public
 
 const bookFrom = ` FROM books b JOIN users o ON o.id = b.owner_id LEFT JOIN families f ON f.id = b.family_id `
 
-func scanBook(row scanner) (Book, error) {
+// scanBook reads bookCols, after the columns that first fill (if any).
+func scanBook(row scanner, first ...any) (Book, error) {
 	var b Book
 	var family sql.NullInt64
 	var created, updated int64
-	err := row.Scan(&b.ID, &b.OwnerID, &family, &b.Name, &b.Description, &b.Public, &created, &updated,
-		&b.OwnerName, &b.FamilyName, &b.RecipeCount)
+	err := row.Scan(append(first, &b.ID, &b.OwnerID, &family, &b.Name, &b.Description, &b.Public, &created, &updated,
+		&b.OwnerName, &b.FamilyName, &b.RecipeCount)...)
 	if err != nil {
 		return Book{}, notFound(err)
 	}
@@ -306,4 +307,45 @@ func (s *Store) ImportBook(b Book, recipes []Recipe, tasks []Task, by int64, now
 		return nil
 	})
 	return id, err
+}
+
+// BookLink says a book holds a task: through which recipe.
+type BookLink struct {
+	TaskID   int64
+	RecipeID int64
+	Book     Book
+}
+
+// BookLinks returns, for each of the tasks that are in a recipe book,
+// the books that hold it, by name.
+func (s *Store) BookLinks(taskIDs []int64) (map[int64][]BookLink, error) {
+	out := map[int64][]BookLink{}
+	const chunk = 500
+	for len(taskIDs) > 0 {
+		ids := taskIDs[:min(chunk, len(taskIDs))]
+		taskIDs = taskIDs[len(ids):]
+		args := make([]any, len(ids))
+		for i, id := range ids {
+			args[i] = id
+		}
+		rows, err := s.db.Query("SELECT r.task_id, r.id, "+bookCols+bookFrom+
+			"JOIN recipes r ON r.book_id = b.id WHERE r.task_id IN (?"+strings.Repeat(", ?", len(ids)-1)+
+			") ORDER BY b.name COLLATE NOCASE, b.id", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var l BookLink
+			var err error
+			if l.Book, err = scanBook(rows, &l.TaskID, &l.RecipeID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[l.TaskID] = append(out[l.TaskID], l)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

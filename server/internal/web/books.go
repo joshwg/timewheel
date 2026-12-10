@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"timewheel/internal/config"
 	"timewheel/internal/store"
@@ -20,7 +22,14 @@ import (
 // bookItem is a book with its recipes, for the list's tree.
 type bookItem struct {
 	Book    store.Book
-	Recipes []store.Recipe
+	Recipes []recipeLink
+}
+
+// recipeLink is a recipe in the books tree, with its task's id when the
+// viewer may open it (else 0).
+type recipeLink struct {
+	Title  string
+	TaskID int64
 }
 
 type booksData struct {
@@ -30,14 +39,18 @@ type booksData struct {
 	New    tasks.BookInput // the new-book form, refilled after an error
 }
 
-func (s *Server) withRecipes(list []store.Book) ([]bookItem, error) {
+func (s *Server) withRecipes(u store.User, list []store.Book) ([]bookItem, error) {
 	out := make([]bookItem, 0, len(list))
 	for _, b := range list {
 		rs, err := s.cfg.Store.Recipes(b.ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, bookItem{Book: b, Recipes: rs})
+		item := bookItem{Book: b}
+		for _, r := range rs {
+			item.Recipes = append(item.Recipes, recipeLink{Title: r.Title, TaskID: tasks.RecipeTask(u, r)})
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -50,11 +63,11 @@ func (s *Server) renderBooks(w http.ResponseWriter, r *http.Request, status int,
 		s.serverError(w, err)
 		return
 	}
-	if d.Mine, err = s.withRecipes(mine); err != nil {
+	if d.Mine, err = s.withRecipes(currentUser(r), mine); err != nil {
 		s.serverError(w, err)
 		return
 	}
-	if d.Public, err = s.withRecipes(public); err != nil {
+	if d.Public, err = s.withRecipes(currentUser(r), public); err != nil {
 		s.serverError(w, err)
 		return
 	}
@@ -138,6 +151,7 @@ type recipeRow struct {
 	R        store.Recipe
 	Schedule string
 	State    string // tasks.RecipeState, for those who can change the book
+	TaskID   int64  // its task, when the viewer may open it
 }
 
 type bookData struct {
@@ -151,6 +165,7 @@ type bookData struct {
 	Off       int          // recipes paused or without a task
 	Tasks     []store.Task // the user's tasks not in the book yet, to add
 	Edit      tasks.BookInput
+	Unsaved   bool // Edit holds a failed save's input
 }
 
 // loadBook finds the {id} book the user may see, answering 404 otherwise.
@@ -182,11 +197,11 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 	d := bookData{Book: b, OnBehalf: tasks.OnBehalf(u, b.OwnerID, b.FamilyID), CanEdit: tasks.CanEditBook(u, b), CanDelete: tasks.CanDeleteBook(u, b),
 		CanImport: tasks.CanImportBook(u, b), Edit: tasks.BookInput{Name: b.Name, Description: b.Description, Public: b.Public}}
 	if edit != nil {
-		d.Edit = *edit
+		d.Edit, d.Unsaved = *edit, true
 	}
 	inBook := map[string]bool{}
 	for _, rc := range rs {
-		row := recipeRow{R: rc, Schedule: tasks.DescribeRecipe(rc, u.Clock24)}
+		row := recipeRow{R: rc, Schedule: tasks.DescribeRecipe(rc, u.Clock24), TaskID: tasks.RecipeTask(u, rc)}
 		if d.CanEdit {
 			row.State = tasks.RecipeState(u, rc)
 			if row.State == "on" {
@@ -240,23 +255,25 @@ func (s *Server) bookAct(w http.ResponseWriter, r *http.Request, msg string, edi
 	case err == nil:
 		redirect(w, r, fmt.Sprintf("/books/%d", b.ID), msg)
 	case errors.As(err, &inv):
-		s.renderBook(w, r, http.StatusBadRequest, b, edit, upperFirst(inv.Msg)+".")
+		s.renderBook(w, r, http.StatusBadRequest, b, edit, sentence(inv.Msg))
 	case errors.Is(err, tasks.ErrBookForbidden), errors.Is(err, tasks.ErrForbidden):
-		http.Error(w, err.Error(), http.StatusForbidden)
+		s.renderBook(w, r, http.StatusForbidden, b, edit, sentence(err.Error()))
 	case errors.Is(err, store.ErrNotFound):
-		http.NotFound(w, r)
+		s.renderBook(w, r, http.StatusNotFound, b, edit, "That task or recipe isn't there any more.")
 	case errors.Is(err, store.ErrConflict):
-		http.Error(w, err.Error(), http.StatusConflict)
+		s.renderBook(w, r, http.StatusConflict, b, edit, sentence(err.Error()))
 	default:
 		s.serverError(w, err)
 	}
 }
 
+// upperFirst capitalizes s's first letter (a leading quote stays).
 func upperFirst(s string) string {
-	if s == "" {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 func (s *Server) updateBook(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +290,7 @@ func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.cfg.Tasks.DeleteBook(currentUser(r), b.ID); err != nil {
 		if errors.Is(err, tasks.ErrBookForbidden) {
-			http.Error(w, err.Error(), http.StatusForbidden)
+			s.renderBook(w, r, http.StatusForbidden, b, nil, sentence(err.Error()))
 			return
 		}
 		s.serverError(w, err)
@@ -282,14 +299,18 @@ func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request) {
 	redirect(w, r, "/books", "deleted")
 }
 
-// addRecipe copies one of the user's tasks into the book, from the book's page.
+// addRecipe copies the ticked tasks into the book, from the book's page.
 func (s *Server) addRecipe(w http.ResponseWriter, r *http.Request) {
-	taskID, _ := strconv.ParseInt(r.PostFormValue("task"), 10, 64)
-	s.bookAct(w, r, "added", nil, func(u store.User, b store.Book) error {
-		if taskID == 0 {
-			return &tasks.InvalidError{Msg: "choose a task to add"}
+	_ = r.ParseForm()
+	var ids []int64
+	for _, v := range r.PostForm["task"] {
+		if id, _ := strconv.ParseInt(v, 10, 64); id > 0 {
+			ids = append(ids, id)
 		}
-		return s.cfg.Tasks.AddTask(u, b.ID, taskID)
+	}
+	s.bookAct(w, r, "added", nil, func(u store.User, b store.Book) error {
+		_, err := s.cfg.Tasks.AddTasks(u, b.ID, ids)
+		return err
 	})
 }
 
@@ -307,11 +328,32 @@ func (s *Server) addTaskToBook(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		redirect(w, r, fmt.Sprintf("/tasks/%d", t.ID), "added")
 	case errors.As(err, &inv):
-		http.Error(w, upperFirst(inv.Msg)+".", http.StatusConflict)
+		s.taskProblem(w, r, t.ID, http.StatusConflict, inv.Msg)
 	case errors.Is(err, store.ErrNotFound):
-		http.Error(w, "choose one of your recipe books", http.StatusBadRequest)
+		s.taskProblem(w, r, t.ID, http.StatusBadRequest, "choose one of your recipe books")
 	case errors.Is(err, tasks.ErrBookForbidden):
-		http.Error(w, err.Error(), http.StatusForbidden)
+		s.taskProblem(w, r, t.ID, http.StatusForbidden, err.Error())
+	default:
+		s.serverError(w, err)
+	}
+}
+
+// removeTaskFromBook takes the {id} task out of the chosen book, from
+// the task's page, and returns there.
+func (s *Server) removeTaskFromBook(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTask(w, r)
+	if !ok {
+		return
+	}
+	bookID, _ := strconv.ParseInt(r.PostFormValue("book"), 10, 64)
+	err := s.cfg.Tasks.RemoveTaskFromBook(currentUser(r), bookID, t.ID)
+	switch {
+	case err == nil:
+		redirect(w, r, fmt.Sprintf("/tasks/%d", t.ID), "unbooked")
+	case errors.Is(err, store.ErrNotFound):
+		s.taskProblem(w, r, t.ID, http.StatusNotFound, "that recipe book doesn't hold this task")
+	case errors.Is(err, tasks.ErrBookForbidden):
+		s.taskProblem(w, r, t.ID, http.StatusForbidden, err.Error())
 	default:
 		s.serverError(w, err)
 	}

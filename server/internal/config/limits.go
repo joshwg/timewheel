@@ -145,6 +145,10 @@ const (
 	// ActivityTodayShown how many of today's the Tasks page shows.
 	ActivityShown      = 100
 	ActivityTodayShown = 15
+
+	// TimeChoiceMinutes is the step of the task form's list of times of
+	// day (00:00, 00:15, ... 23:45).
+	TimeChoiceMinutes = 15
 )
 
 // ---- recipe books ----

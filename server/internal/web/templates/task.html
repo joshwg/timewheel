@@ -25,7 +25,8 @@
     <label>Note <small class="hint">(optional)</small> <input name="note" maxlength="500" placeholder="e.g. used the new filter"></label>
     <div class="row">
       <button>Mark done</button>
-      <button class="ghost" formaction="/tasks/{{$t.ID}}/skip" title="Pass over this occurrence">Skip this one</button>
+      {{if canPostpone $t .Now}}<button class="ghost" formaction="/tasks/{{$t.ID}}/postpone" title="Put this off until tomorrow, same time">Do tomorrow</button>{{end}}
+      <button class="ghost" formaction="/tasks/{{$t.ID}}/skip" title="Not doing it this time: closes it without marking it done">Skip this one</button>
     </div>
   </form>
   {{end}}
@@ -43,14 +44,26 @@
 </section>
 </div>
 </div>
-{{with .Data.Books}}
-<form method="post" action="/tasks/{{$t.ID}}/book" class="row add-to-book">
-  <select name="book" aria-label="Recipe book" required>
-    <option value="">Add to a recipe book…</option>
-    {{range .}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
-  </select>
-  <button class="ghost">Add</button>
-</form>
+{{if or .Data.InBooks .Data.Books}}
+<section class="task-books" data-live="books">
+  {{if .Data.InBooks}}
+  <div class="row in-books-list">{{template "bookIcon"}} In
+  {{range .Data.InBooks}}
+    <span class="book-chip"><a href="/books/{{.Book.ID}}">{{.Book.Name}}</a>
+    {{if canEditBook $.User .Book}}<form method="post" action="/tasks/{{$t.ID}}/book/remove"><input type="hidden" name="book" value="{{.Book.ID}}">
+      <button class="chip-x" title="Take it out of {{.Book.Name}} (the task stays)" aria-label="Take it out of {{.Book.Name}}">×</button></form>{{end}}</span>
+  {{end}}
+  </div>
+  {{end}}
+  <form method="post" action="/tasks/{{$t.ID}}/book" class="row add-to-book">
+    <select name="book" aria-label="Recipe book" required{{if not .Data.Books}} disabled{{end}}>
+      {{if .Data.Books}}<option value="">Add to a recipe book…</option>
+      {{range .Data.Books}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      {{else}}<option value="">It's in all your recipe books</option>{{end}}
+    </select>
+    <button class="ghost"{{if not .Data.Books}} disabled{{end}}>Add</button>
+  </form>
+</section>
 {{end}}
 <section data-live="history">
   <h2>History</h2>
@@ -59,7 +72,7 @@
   {{range .Data.Events}}
     <li class="ev {{.Kind}}">
       <span class="ev-kind">{{.Kind}}</span>
-      <span class="ev-text">{{with .UserName}}{{.}}{{end}}{{if .DueAt}} <small class="hint">for {{when .DueAt $t.Timezone}}</small>{{end}}{{with .Note}}<br><span class="note">{{.}}</span>{{end}}</span>
+      <span class="ev-text">{{with .UserName}}{{.}}{{end}}{{if .DueAt}} <small class="hint">{{if eq .Kind "postponed"}}until{{else}}for{{end}} {{when .DueAt $t.Timezone}}</small>{{end}}{{with .Note}}<br><span class="note">{{.}}</span>{{end}}</span>
       <time>{{when (ptr .At) $t.Timezone}}</time>
     </li>
   {{end}}

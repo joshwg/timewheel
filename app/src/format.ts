@@ -72,12 +72,6 @@ export function isoDate(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-// HH:MM of a Date, in local time.
-export function isoTime(d: Date): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 // A Date from YYYY-MM-DD and HH:MM, in local time.
 export function fromParts(date: string, time: string): Date {
   const [y, m, d] = date.split('-').map(Number);

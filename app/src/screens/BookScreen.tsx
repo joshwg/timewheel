@@ -1,6 +1,6 @@
 // BookScreen shows one recipe book and its tasks. Those who can change it
-// turn its tasks on and off (the whole book or one at a time), add their
-// own tasks to it, take tasks out, and edit or delete it; anyone can
+// turn its tasks on and off (the whole book or one at a time), tick their
+// own tasks to add to it, take tasks out, and edit or delete it; anyone can
 // share an export of it, and someone else's public book can be imported.
 // With id null it is the form for a new book.
 import React, { useCallback, useEffect, useState } from 'react';
@@ -28,6 +28,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   const [book, setBook] = useState<Book | null>(null);
   const [editing, setEditing] = useState<BookInput | null>(id === null ? { name: '', description: '', public: false } : null);
   const [adding, setAdding] = useState<Task[] | null>(null);
+  const [ticked, setTicked] = useState<number[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -142,6 +143,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
     try {
       const titles = new Set(book.recipes.map((r) => r.title.toLowerCase()));
       setAdding((await api.tasks()).filter((x) => !titles.has(x.title.toLowerCase())));
+      setTicked([]);
     } catch (err) {
       setError((err as Error).message);
       onError(err);
@@ -149,6 +151,13 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   };
 
   // ---- the form (a new book, or editing this one) ----
+  // Save is on only once something differs from the saved book (a new
+  // book needs a name).
+  const changed =
+    editing !== null &&
+    (id === null || !book
+      ? editing.name.trim() !== ''
+      : editing.name !== book.name || editing.description !== book.description || editing.public !== book.public);
   if (editing) {
     return (
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
@@ -176,7 +185,8 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
                 trackColor={{ true: t.accent, false: t.line }}
               />
             </View>
-            <Button title={id === null ? 'Create' : 'Save'} onPress={save} busy={busy === 'save'} />
+            <Button title={id === null ? 'Create' : 'Save'} onPress={save} busy={busy === 'save'} disabled={!changed} />
+            {id !== null && changed ? <Hint style={{ color: t.due }}>Unsaved changes</Hint> : null}
           </Card>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -189,7 +199,8 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   const recipeRow = (r: Recipe) => (
     <View key={r.id} style={[styles.recipe, { borderColor: t.line, borderLeftColor: r.state === 'on' ? t.accent : t.paused }]}>
       <Pressable style={{ flex: 1 }} disabled={!r.task_id} onPress={() => r.task_id && onOpenTask(r.task_id)}>
-        <Text style={[styles.title, { color: t.fg }]}>{r.title}</Text>
+        {/* Accent: tapping opens its task. */}
+        <Text style={[styles.title, { color: r.task_id ? t.accent : t.fg }]}>{r.title}</Text>
         <Text style={{ color: t.muted, fontSize: 13 }}>{r.schedule}</Text>
         {r.state ? <Text style={{ color: r.state === 'on' ? t.accent : t.paused, fontSize: 13 }}>{stateText[r.state]}</Text> : null}
       </Pressable>
@@ -258,25 +269,47 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
 
             {book.can_edit ? (
               adding === null ? (
-                <Button kind="ghost" title="Add one of my tasks" onPress={showAdd} style={{ marginTop: 6 }} />
+                <Button kind="ghost" title="Add my tasks" onPress={showAdd} style={{ marginTop: 6 }} />
               ) : (
                 <Card style={{ marginTop: 6 }}>
-                  <Label>Add a task</Label>
+                  <Label>Tick the tasks to add</Label>
                   {adding.length === 0 ? <Hint style={{ marginTop: 0 }}>All your tasks are in this book already.</Hint> : null}
-                  {adding.map((task) => (
-                    <Pressable
-                      key={task.id}
-                      onPress={() => {
-                        setAdding(null);
-                        run('add', () => api.addToBook(book.id, task.id), 'Added.');
-                      }}
-                      style={({ pressed }) => [styles.pick, { borderColor: t.line, opacity: pressed ? 0.6 : 1 }]}
-                    >
-                      <Text style={{ color: t.fg }}>{task.title}</Text>
-                      <Text style={{ color: t.muted, fontSize: 13 }}>{task.schedule}</Text>
-                    </Pressable>
-                  ))}
-                  <Button kind="ghost" small title="Cancel" onPress={() => setAdding(null)} style={{ marginTop: 8 }} />
+                  {adding.map((task) => {
+                    const on = ticked.includes(task.id);
+                    return (
+                      <Pressable
+                        key={task.id}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: on }}
+                        onPress={() => setTicked(on ? ticked.filter((x) => x !== task.id) : [...ticked, task.id])}
+                        style={({ pressed }) => [styles.pick, styles.pickRow, { borderColor: t.line, opacity: pressed ? 0.6 : 1 }]}
+                      >
+                        <View style={[styles.box, { borderColor: on ? t.accent : t.muted, backgroundColor: on ? t.accent : 'transparent' }]}>
+                          {on ? <Text style={{ color: t.onAccent, fontSize: 13, fontWeight: '700' }}>✓</Text> : null}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text style={{ color: t.fg }}>{task.title}</Text>
+                          <Text style={{ color: t.muted, fontSize: 13 }}>{task.schedule}</Text>
+                        </View>
+                      </Pressable>
+                    );
+                  })}
+                  <View style={[styles.actions, { marginTop: 8 }]}>
+                    {adding.length ? (
+                      <Button
+                        small
+                        title={ticked.length > 1 ? `Add ${ticked.length} tasks` : 'Add'}
+                        disabled={ticked.length === 0}
+                        busy={busy === 'add'}
+                        onPress={() => {
+                          const ids = ticked;
+                          setAdding(null);
+                          run('add', () => api.addManyToBook(book.id, ids), ids.length > 1 ? `Added ${ids.length} tasks.` : 'Added.');
+                        }}
+                      />
+                    ) : null}
+                    <Button kind="ghost" small title="Cancel" onPress={() => setAdding(null)} />
+                  </View>
                 </Card>
               )
             ) : null}
@@ -310,4 +343,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '600' },
   toggle: { flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 10 },
   pick: { paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
+  pickRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  box: { width: 20, height: 20, borderRadius: 4, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
 });

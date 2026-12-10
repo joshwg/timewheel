@@ -1,8 +1,9 @@
 {{define "row"}}
-<li class="task {{status .T .Now}}">
+<li class="task {{status .T .Now}}" data-task="{{.T.ID}}" data-title="{{.T.Title}}" data-books="{{range $i, $l := .Books}}{{if $i}} {{end}}{{$l.Book.ID}}{{end}}" draggable="true">
   <a class="task-main" href="/tasks/{{.T.ID}}">
     <span class="title">{{.T.Title}}</span>
-    <span class="meta">{{describe .T}}{{if .T.FamilyID}} · <span class="badge">{{if .T.AssigneeName}}{{.T.AssigneeName}}{{else}}Family{{end}}</span>{{end}}</span>
+    <span class="meta">{{describe .T}}{{if .T.FamilyID}} · <span class="badge">{{if .T.AssigneeName}}{{.T.AssigneeName}}{{else}}Family{{end}}</span>{{end}}{{with .Books}}
+      · <span class="in-books" title="In recipe book{{if gt (len .) 1}}s{{end}}: {{bookNames .}}">{{template "bookIcon"}} {{bookNames .}}</span>{{end}}</span>
   </a>
   <span class="when">
     {{$s := status .T .Now}}
@@ -14,8 +15,11 @@
   <span class="task-actions">
     <form method="post" action="/tasks/{{.T.ID}}/complete"><input type="hidden" name="back" value="list">
       <button title="Mark this occurrence done">Done</button></form>
-    {{if .T.State.NotifiedAt}}<form method="post" action="/tasks/{{.T.ID}}/skip"><input type="hidden" name="back" value="list">
-      <button class="ghost" title="Skip this occurrence">Skip</button></form>{{end}}
+    {{if or (eq $s "due") (eq $s "overdue")}}
+    {{if canPostpone .T .Now}}<form method="post" action="/tasks/{{.T.ID}}/postpone"><input type="hidden" name="back" value="list">
+      <button class="ghost" title="Put this off until tomorrow, same time">Tomorrow</button></form>{{end}}
+    <form method="post" action="/tasks/{{.T.ID}}/skip"><input type="hidden" name="back" value="list">
+      <button class="ghost" title="Not doing it this time: closes it without marking it done">Skip</button></form>{{end}}
   </span>
   {{end}}{{end}}
 </li>
@@ -34,6 +38,22 @@
   <button class="ghost">Search</button>
   <a href="/{{with .Data.When}}?when={{.}}{{end}}" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
 </form>
+<form method="get" action="/" class="row hide-paused" data-hide-paused>
+  {{with .Data.Q}}<input type="hidden" name="q" value="{{.}}">{{end}}
+  {{with .Data.When}}<input type="hidden" name="when" value="{{.}}">{{end}}
+  <input type="hidden" name="paused" value="show">
+  <label class="inline"><input type="checkbox" name="paused" value="hide"{{if .Data.HidePaused}} checked{{end}}> Hide paused tasks</label>
+  <noscript><button class="ghost small">Apply</button></noscript>
+</form>
+{{end}}
+{{if and .Data.Any .Data.Books}}
+<div class="drop-books" data-drop-books hidden>
+  <div class="drop-list" data-live="dropbooks">
+    <span class="hint">Drag a task onto a recipe book to add it:</span>
+    {{range .Data.Books}}<span class="drop-book" data-book="{{.ID}}" data-name="{{.Name}}">{{template "bookIcon"}} {{.Name}}</span>{{end}}
+  </div>
+  <span class="drop-status" data-drop-status aria-live="polite"></span>
+</div>
 {{end}}
 <div data-live-results data-live="tasks" aria-live="polite">
 {{if .Data.Q}}
@@ -47,7 +67,7 @@
 {{if .Data.Due}}
 <section>
   <h2 class="section-due">Due now</h2>
-  <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now)}}{{end}}</ul>
+  <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
 </section>
 {{end}}
 <section>
@@ -58,16 +78,17 @@
     </nav>
   </div>
   {{if .Data.Upcoming}}
-  <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now)}}{{end}}</ul>
+  <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
   {{else if lt .Data.Shown .Data.Total}}<p class="hint">More matches than shown; see above.</p>
   {{else if .Data.Q}}<p class="hint">No upcoming task has “{{.Data.Q}}” in its name{{if .Data.When}} in this timeframe{{end}}.</p>
   {{else if .Data.When}}<p class="hint">Nothing coming up in this timeframe.</p>
   {{else}}<p class="hint">Nothing scheduled. <a href="/tasks/new">Create a task</a> to get reminders.</p>{{end}}
 </section>
+{{if .Data.PausedHidden}}<p class="hint paused-hidden">{{.Data.PausedHidden}} paused task{{if ne .Data.PausedHidden 1}}s{{end}} hidden.</p>{{end}}
 {{if .Data.Inactive}}
 <section>
-  <h2>Paused and finished</h2>
-  <ul class="tasks">{{range .Data.Inactive}}{{template "row" (row . $now)}}{{end}}</ul>
+  <h2>{{if .Data.HidePaused}}Finished{{else}}Paused and finished{{end}}</h2>
+  <ul class="tasks">{{range .Data.Inactive}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
 </section>
 {{end}}
 </div>

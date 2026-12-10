@@ -1,5 +1,6 @@
 // Recipe books: named sets of task recipes. Anyone can make one and add
-// copies of tasks they can see to it. A book belongs to its owner and
+// copies of tasks they can see to it. A task can be in any number of
+// books: each holds its own copy, linked to the task. A book belongs to its owner and
 // their family, who may change it; a public one can also be found and
 // imported by everyone else. Importing (a public book, or an exported
 // file) makes the importer's own copy of the book and a task from every
@@ -94,6 +95,14 @@ func RecipeState(u store.User, r store.Recipe) string {
 	return "on"
 }
 
+// RecipeTask returns the id of a recipe's task when u may open it, else 0.
+func RecipeTask(u store.User, r store.Recipe) int64 {
+	if r.TaskID == nil || !CanSee(u, store.Task{OwnerID: r.TaskOwnerID, FamilyID: r.TaskFamilyID}) {
+		return 0
+	}
+	return *r.TaskID
+}
+
 // DescribeRecipe says a recipe's schedule in words, with h24 on a 24-hour
 // clock. A one-time recipe has no date: it is scheduled from the day it is
 // made into a task.
@@ -133,7 +142,7 @@ func checkBook(in BookInput) (BookInput, error) {
 func bookError(err error, name string) error {
 	switch {
 	case errors.Is(err, store.ErrBookNameTaken):
-		return invalid("you or your family already have a recipe book called %q", name)
+		return invalid("you or your family already have a recipe book called %s", quote(name))
 	case errors.Is(err, store.ErrBookFull):
 		return invalid("a recipe book can hold at most %d tasks", config.BookRecipesMax)
 	}
@@ -234,7 +243,7 @@ func (s *Service) AddTask(u store.User, bookID, taskID int64) error {
 	r.TaskID = &t.ID
 	_, err = s.Store.AddRecipe(r, s.now())
 	if errors.Is(err, store.ErrRecipeExists) {
-		return invalid("%q is already in %s", t.Title, b.Name)
+		return invalid("%s is already in the recipe book %s", quote(t.Title), quote(b.Name))
 	}
 	if err != nil {
 		return bookError(err, b.Name)
@@ -242,6 +251,38 @@ func (s *Service) AddTask(u store.User, bookID, taskID int64) error {
 	s.logBook(u, b, "added", t.Title)
 	s.tellBook(u, b, "added "+quote(t.Title)+" to the recipe book "+quote(b.Name))
 	return nil
+}
+
+// AddTasks adds several tasks to a book (see AddTask) and returns how
+// many it added. It stops at the first problem.
+func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64) (int, error) {
+	if len(taskIDs) == 0 {
+		return 0, invalid("choose a task to add")
+	}
+	for i, id := range taskIDs {
+		if err := s.AddTask(u, bookID, id); err != nil {
+			return i, err
+		}
+	}
+	return len(taskIDs), nil
+}
+
+// BooksOf returns, for each of the tasks in a recipe book, the books u
+// can see that hold it.
+func (s *Service) BooksOf(u store.User, taskIDs []int64) (map[int64][]store.BookLink, error) {
+	all, err := s.Store.BookLinks(taskIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]store.BookLink{}
+	for id, links := range all {
+		for _, l := range links {
+			if CanSeeBook(u, l.Book) {
+				out[id] = append(out[id], l)
+			}
+		}
+	}
+	return out, nil
 }
 
 // RemoveRecipe takes a recipe out of a book; its task stays.
@@ -260,6 +301,24 @@ func (s *Service) RemoveRecipe(u store.User, bookID, recipeID int64) error {
 	s.logBook(u, b, "removed", r.Title)
 	s.tellBook(u, b, "took "+quote(r.Title)+" out of the recipe book "+quote(b.Name))
 	return nil
+}
+
+// RemoveTaskFromBook takes a task out of a book (see RemoveRecipe):
+// store.ErrNotFound when the book doesn't hold it.
+func (s *Service) RemoveTaskFromBook(u store.User, bookID, taskID int64) error {
+	if _, err := s.editableBook(u, bookID); err != nil {
+		return err
+	}
+	rs, err := s.Store.Recipes(bookID)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if r.TaskID != nil && *r.TaskID == taskID {
+			return s.RemoveRecipe(u, bookID, r.ID)
+		}
+	}
+	return store.ErrNotFound
 }
 
 // ---- turning tasks on and off ----
@@ -461,11 +520,11 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 			Timezone: u.Timezone}
 		var t store.Task
 		if err := s.build(u, probe, &t); err != nil {
-			return 0, invalid("task %d (%q): %v", i+1, strings.TrimSpace(rf.Title), err)
+			return 0, invalid("task %d (%s): %v", i+1, quote(strings.TrimSpace(rf.Title)), err)
 		}
 		key := strings.ToLower(t.Title)
 		if seen[key] {
-			return 0, invalid("the book has %q more than once", t.Title)
+			return 0, invalid("the book has %s more than once", quote(t.Title))
 		}
 		seen[key] = true
 		r := recipeFrom(t, 0)

@@ -9,7 +9,7 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
   - `schedule`: recurrence math only, with no database
   - `store`: SQLite schema, migrations and queries
   - `auth`: passwords, throttling, web sessions, device tokens, and profile validation
-  - `tasks`: task rules (access, input, complete/skip/pause, search and timeframes), recipe books (`books.go`), administrators acting for users (`admin.go`), the activity log and device actions (`activity.go`; task events reach the log from `store.addEvent`), and the reminder loop. The website and the API both call it.
+  - `tasks`: task rules (access, input, complete/postpone/skip/pause, search and timeframes), recipe books (`books.go`), administrators acting for users (`admin.go`), the activity log and device actions (`activity.go`; task events reach the log from `store.addEvent`), and the reminder loop. The website and the API both call it.
   - `live`: tells open web pages to refresh. Every committed write pokes it, and it signals the subscribers who may see the new activity entries. `web/live.go` serves the `GET /events` stream, and `app.js` swaps in the page's `data-live` parts.
   - `notify`: Expo push, Resend email, and a log-only fallback
   - `web`: website pages, with templates and static files embedded. `templates/partials.html` holds pieces shared by several pages.

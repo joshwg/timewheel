@@ -1,4 +1,5 @@
-// TaskListScreen is the home screen: what is due now (with a Done button),
+// TaskListScreen is the home screen: what is due now (with Done, Tomorrow
+// and Skip buttons),
 // what is coming up, and paused or finished tasks.
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -9,7 +10,7 @@ import { canSearchAll, SEARCH_ALL_MIN_CHARS, search, TIMEFRAMES, type Timeframe 
 import { relative, when } from '../format';
 import { dismissTask } from '../notifications';
 import { useTheme } from '../theme';
-import { Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
+import { BookIcon, Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
 import { ActivityList } from '../ActivityList';
 
 type Props = {
@@ -33,6 +34,7 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyWhat, setBusyWhat] = useState('');
   const [typed, setTyped] = useState(''); // the search box, as typed
   const [q, setQ] = useState(''); // the search, once typing pauses
   const [showAll, setShowAll] = useState(false);
@@ -74,10 +76,13 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
     setRefreshing(false);
   };
 
-  const done = async (task: Task) => {
+  // act answers a task from the list: done, tomorrow (put off a day) or
+  // skip (not doing it this time).
+  const act = async (task: Task, what: 'done' | 'postpone' | 'skip') => {
     setBusyId(task.id);
+    setBusyWhat(what);
     try {
-      await api.complete(task.id);
+      await (what === 'done' ? api.complete(task.id) : what === 'postpone' ? api.postpone(task.id) : api.skip(task.id));
       dismissTask(task.id).catch(() => {});
       await load();
     } catch (err) {
@@ -230,6 +235,14 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
                 {item.schedule}
                 {item.shared ? ` · ${item.assignee_name || 'Family'}` : ''}
               </Text>
+              {item.books?.length ? (
+                <View style={styles.inBooks} accessibilityLabel={`In recipe books: ${item.books.map((b) => b.name).join(', ')}`}>
+                  <BookIcon color={t.accent} size={12} />
+                  <Text style={{ color: t.accent, fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
+                    {item.books.map((b) => b.name).join(', ')}
+                  </Text>
+                </View>
+              ) : null}
               <Text style={{ color: statusColor(t, item.status), fontSize: 13, marginTop: 2 }}>
                 {item.status === 'paused'
                   ? 'Paused'
@@ -239,13 +252,38 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
               </Text>
             </View>
             {item.due_at && item.status !== 'paused' && item.status !== 'finished' ? (
-              <Button
-                small
-                kind={item.status === 'upcoming' ? 'ghost' : 'primary'}
-                title="Done"
-                busy={busyId === item.id}
-                onPress={() => done(item)}
-              />
+              <View style={styles.actions}>
+                <Button
+                  small
+                  kind={item.status === 'upcoming' ? 'ghost' : 'primary'}
+                  title="Done"
+                  busy={busyId === item.id && busyWhat === 'done'}
+                  disabled={busyId === item.id && busyWhat !== 'done'}
+                  onPress={() => act(item, 'done')}
+                />
+                {item.status === 'upcoming' ? null : (
+                  <>
+                    {item.can_postpone ? (
+                      <Button
+                        small
+                        kind="ghost"
+                        title="Tomorrow"
+                        busy={busyId === item.id && busyWhat === 'postpone'}
+                        disabled={busyId === item.id && busyWhat !== 'postpone'}
+                        onPress={() => act(item, 'postpone')}
+                      />
+                    ) : null}
+                    <Button
+                      small
+                      kind="ghost"
+                      title="Skip"
+                      busy={busyId === item.id && busyWhat === 'skip'}
+                      disabled={busyId === item.id && busyWhat !== 'skip'}
+                      onPress={() => act(item, 'skip')}
+                    />
+                  </>
+                )}
+              </View>
             ) : null}
           </Pressable>
         )}
@@ -271,6 +309,8 @@ const styles = StyleSheet.create({
   count: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
   banner: { padding: 10, borderRadius: 8, marginBottom: 10, overflow: 'hidden' },
   section: { fontSize: 15, fontWeight: '700', marginTop: 10, marginBottom: 8 },
+  actions: { gap: 6 },
+  inBooks: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

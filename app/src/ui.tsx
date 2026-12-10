@@ -170,6 +170,18 @@ export function Header({
   );
 }
 
+// BookIcon is a small open book, for "in a recipe book" (drawn with
+// views: the app has no icon font).
+export function BookIcon({ color, size = 14 }: { color: string; size?: number }) {
+  const page = { width: size / 2, height: size * 0.72, borderWidth: 1.5, borderColor: color };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: size, marginRight: 4 }} accessibilityElementsHidden importantForAccessibility="no">
+      <View style={[page, { borderTopLeftRadius: size / 4, borderBottomLeftRadius: 1, borderRightWidth: 0.75 }]} />
+      <View style={[page, { borderTopRightRadius: size / 4, borderBottomRightRadius: 1, borderLeftWidth: 0.75 }]} />
+    </View>
+  );
+}
+
 export const statusColor = (t: Theme, status: string) =>
   status === 'due' || status === 'overdue' ? t.due : status === 'paused' || status === 'finished' ? t.paused : t.accent;
 

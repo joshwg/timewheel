@@ -1,12 +1,14 @@
 // TaskFormScreen creates or edits a task: title, notes, when it repeats,
 // follow-up reminders, and (in a family) sharing and who is notified.
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Api, Me, Repeat, TaskDetail, TaskInput } from '../api';
-import { clock24, deviceTimeZone, fromParts, isoDate, isoTime, prettyDate, prettyTime } from '../format';
+import { deviceTimeZone, fromParts, isoDate, prettyDate } from '../format';
+import { loadNewTaskPrefs, type NewTaskPrefs, saveNewTaskPrefs } from '../storage';
 import { useTheme } from '../theme';
+import { TimeSelect } from '../TimeSelect';
 import { Button, Card, Chip, ErrorText, Field, Header, Hint, Label } from '../ui';
 
 const REPEATS: { value: Repeat; label: string; unit: string }[] = [
@@ -42,6 +44,39 @@ export function newInput(me: Me | null): TaskInput {
   };
 }
 
+// prefsOf picks the settings a new task's form remembers.
+function prefsOf(f: TaskInput): NewTaskPrefs {
+  return {
+    repeat: f.repeat,
+    every: f.every,
+    weekdays: f.weekdays ?? [],
+    month_day: f.month_day,
+    month: f.month,
+    time: f.time,
+    timezone: f.timezone,
+    reminder_max: f.reminder_max,
+    reminder_interval_hours: f.reminder_interval_hours,
+    paused: f.paused,
+  };
+}
+
+// withPrefs puts remembered settings into a new task's form, skipping any
+// that don't make sense.
+function withPrefs(f: TaskInput, p: NewTaskPrefs): TaskInput {
+  const out = { ...f };
+  if (REPEATS.some((r) => r.value === p.repeat)) out.repeat = p.repeat as Repeat;
+  if (typeof p.every === 'number' && p.every >= 1) out.every = p.every;
+  if (Array.isArray(p.weekdays)) out.weekdays = p.weekdays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  if (typeof p.month_day === 'number') out.month_day = p.month_day;
+  if (typeof p.month === 'number') out.month = p.month;
+  if (typeof p.time === 'string' && /^\d\d:\d\d$/.test(p.time)) out.time = p.time;
+  if (typeof p.timezone === 'string' && p.timezone) out.timezone = p.timezone;
+  if (typeof p.reminder_max === 'number') out.reminder_max = p.reminder_max;
+  if (typeof p.reminder_interval_hours === 'number' && p.reminder_interval_hours >= 1) out.reminder_interval_hours = p.reminder_interval_hours;
+  if (typeof p.paused === 'boolean') out.paused = p.paused;
+  return out;
+}
+
 type Props = {
   api: Api;
   me: Me | null;
@@ -59,20 +94,38 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  // A new task starts from the schedule, reminder and paused settings last
+  // used on this phone, and remembers them as they change.
+  const username = me?.user.username ?? '';
+  const restored = useRef(!!editing || !username);
+  useEffect(() => {
+    if (restored.current) return;
+    let live = true;
+    loadNewTaskPrefs(username).then((p) => {
+      if (!live) return;
+      if (p) setForm((f) => withPrefs(f, p));
+      restored.current = true;
+    });
+    return () => {
+      live = false;
+    };
+  }, [username]);
+  useEffect(() => {
+    if (editing || !username || !restored.current) return;
+    saveNewTaskPrefs(username, prefsOf(form)).catch(() => {});
+  }, [form, editing, username]);
   const num = (text: string) => parseInt(text.replace(/[^0-9-]/g, ''), 10) || 0;
   // Someone else's shared task stays shared: only its owner can make it private.
   const ownerOnly = !!editing && editing.task.shared && editing.task.owner_id !== me?.user.id;
 
-  const pick = (mode: 'date' | 'time') => {
-    const value = fromParts(form.start, form.time);
+  // pickDate opens Android's date picker (iOS shows its own inline).
+  const pickDate = () => {
     DateTimePickerAndroid.open({
-      value,
-      mode,
-      is24Hour: clock24(),
+      value: fromParts(form.start, form.time),
+      mode: 'date',
       onChange: (event, d) => {
-        if (event.type !== 'set' || !d) return;
-        if (mode === 'date') set('start', isoDate(d));
-        else set('time', isoTime(d));
+        if (event.type === 'set' && d) set('start', isoDate(d));
       },
     });
   };
@@ -178,7 +231,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             <View style={{ flex: 1 }}>
               <Label>{form.repeat === 'once' ? 'On' : 'Starting'}</Label>
               {Platform.OS === 'android' ? (
-                <Pressable onPress={() => pick('date')} style={[styles.pickButton, { borderColor: t.line, backgroundColor: t.bg }]}>
+                <Pressable onPress={pickDate} style={[styles.pickButton, { borderColor: t.line, backgroundColor: t.bg }]}>
                   <Text style={{ color: t.fg }}>{prettyDate(form.start)}</Text>
                 </Pressable>
               ) : (
@@ -193,21 +246,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             </View>
             <View>
               <Label>At</Label>
-              {Platform.OS === 'android' ? (
-                <Pressable onPress={() => pick('time')} style={[styles.pickButton, { borderColor: t.line, backgroundColor: t.bg }]}>
-                  <Text style={{ color: t.fg }}>{prettyTime(form.time)}</Text>
-                </Pressable>
-              ) : (
-                <DateTimePicker
-                  value={fromParts(form.start, form.time)}
-                  mode="time"
-                  display="compact"
-                  // iOS has no 24-hour switch; a locale that uses one gives it.
-                  locale={clock24() ? 'en_GB' : undefined}
-                  onChange={(_, d) => d && set('time', isoTime(d))}
-                  style={styles.iosPicker}
-                />
-              )}
+              <TimeSelect value={form.time} onChange={(v) => set('time', v)} />
             </View>
           </View>
           <Field

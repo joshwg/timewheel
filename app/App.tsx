@@ -16,7 +16,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Api, type Me, SignedOutError, type TaskDetail } from './src/api';
 import { LOCK_AFTER_MS } from './src/config';
-import { dismissTask, intentOf, type NotificationIntent, registerForPush } from './src/notifications';
+import { dismissTask, intentOf, type NotificationAction, type NotificationIntent, registerForPush } from './src/notifications';
 import { BookScreen } from './src/screens/BookScreen';
 import { setClock24 } from './src/format';
 import { ActivityScreen } from './src/screens/ActivityScreen';
@@ -128,14 +128,21 @@ function Main() {
       await Notifications.clearLastNotificationResponseAsync().catch(() => {});
       const s = session ?? (await loadSession());
       if (!s) return;
-      if (intent.done) {
+      if (intent.action) {
+        const api = new Api(s.server, s.token);
+        const how: Record<NotificationAction, { send: (id: number) => Promise<TaskDetail>; did: string; doing: string }> = {
+          done: { send: api.complete, did: 'Marked “%” done.', doing: 'mark it done' },
+          postpone: { send: api.postpone, did: 'Put “%” off until tomorrow.', doing: 'put it off' },
+          skip: { send: api.skip, did: 'Skipped “%” this time.', doing: 'skip it' },
+        };
+        const { send, did, doing } = how[intent.action];
         try {
-          const res = await new Api(s.server, s.token).complete(intent.taskId);
-          setBanner(`Marked “${res.task.title}” done.`);
+          const res = await send(intent.taskId);
+          setBanner(did.replace('%', res.task.title));
           dismissTask(intent.taskId).catch(() => {});
           reload();
         } catch (err) {
-          setBanner(`Couldn't mark it done: ${(err as Error).message}`);
+          setBanner(`Couldn't ${doing}: ${(err as Error).message}`);
           onError(err);
         }
         return;
@@ -268,6 +275,7 @@ function Main() {
             id={route.id}
             onBack={pop}
             onEdit={(detail) => push({ name: 'form', editing: detail })}
+            onOpenBook={(id) => push({ name: 'book', id })}
             onChanged={reload}
             onError={onError}
           />

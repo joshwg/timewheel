@@ -29,7 +29,7 @@
   {{range $d.Recipes}}
     <li class="task {{if eq .State "on"}}upcoming{{else if .State}}paused{{end}}">
       <span class="task-main">
-        {{if and .R.TaskID (ne .State "none") (ne .State "")}}<a class="title" href="/tasks/{{.R.TaskID}}">{{.R.Title}}</a>{{else}}<span class="title">{{.R.Title}}</span>{{end}}
+        {{if .TaskID}}<a class="title" href="/tasks/{{.TaskID}}">{{.R.Title}}</a>{{else}}<span class="title">{{.R.Title}}</span>{{end}}
         <span class="meta">{{.Schedule}}{{if .R.ReminderMax}} · up to {{.R.ReminderMax}} reminder{{if ne .R.ReminderMax 1}}s{{end}}{{end}}</span>
         {{with .R.Notes}}<span class="meta recipe-notes">{{.}}</span>{{end}}
       </span>
@@ -52,27 +52,26 @@
 
   {{if $d.CanEdit}}
   {{if $d.Tasks}}
-  <form method="post" action="/books/{{$b.ID}}/recipes" class="row">
-    <select name="task" aria-label="Task to add" required>
-      <option value="">Add {{if $d.OnBehalf}}one of {{$b.OwnerName}}'s{{else}}one of your{{end}} tasks…</option>
-      {{range $d.Tasks}}<option value="{{.ID}}">{{.Title}}</option>{{end}}
-    </select>
-    <button>Add</button>
+  <form method="post" action="/books/{{$b.ID}}/recipes" class="card add-tasks" data-pick>
+    <h3>Add {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks</h3>
+    {{if gt (len $d.Tasks) 6}}<input type="search" placeholder="Filter by name…" aria-label="Filter tasks by name" data-pick-filter autocomplete="off">{{end}}
+    <ul class="pick-list">
+    {{range $d.Tasks}}<li><label class="inline"><input type="checkbox" name="task" value="{{.ID}}"> {{.Title}} <small class="hint">{{describe .}}</small></label></li>{{end}}
+    </ul>
+    <button data-pick-submit>Add ticked tasks</button>
   </form>
-  {{else}}<p class="hint">All your tasks are in this book already.</p>{{end}}
+  {{else}}<p class="hint">All {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks are in this book already.</p>{{end}}
   {{end}}
 </section>
 
 {{if $d.CanEdit}}
 <section class="card narrow">
   <h2>Book details</h2>
-  <form method="post" action="/books/{{$b.ID}}">
+  <form method="post" action="/books/{{$b.ID}}" data-track-changes{{if $d.Unsaved}} data-dirty{{end}}>
     <label>Name <input name="name" value="{{$d.Edit.Name}}" maxlength="80" required></label>
     <label>Description <small class="hint">(optional)</small> <textarea name="description" rows="2" maxlength="1000">{{$d.Edit.Description}}</textarea></label>
     <label class="inline"><input type="checkbox" name="public" value="1"{{if $d.Edit.Public}} checked{{end}}> Public: anyone can find and import it</label>
-    <div class="row">
-      <button>Save</button>
-    </div>
+    <div class="row"><button data-save>Save</button> <span class="unsaved" data-unsaved-note hidden>Unsaved changes</span></div>
   </form>
   {{if $d.CanDelete}}
   <form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the recipe book “{{$b.Name}}”? Tasks made from it stay.">

@@ -5,7 +5,7 @@
 <div class="grid2">
 <section class="card">
   <h2>Details</h2>
-  <form method="post" action="/admin/users/{{$u.ID}}">
+  <form method="post" action="/admin/users/{{$u.ID}}" data-track-changes>
     <label>Name <input name="display_name" value="{{$u.DisplayName}}" maxlength="60"></label>
     <label>Email <input name="email" type="email" value="{{$u.Email}}" maxlength="254"></label>
     <label>Family
@@ -16,7 +16,7 @@
     </label>
     <label class="inline"><input type="checkbox" name="admin" value="1"{{if $u.IsAdmin}} checked{{end}}> Administrator</label>
     <label class="inline"><input type="checkbox" name="disabled" value="1"{{if $u.Disabled}} checked{{end}}> Disabled (can't log in; gets no notifications)</label>
-    <button>Save</button>
+    <div class="row"><button data-save>Save</button> <span class="unsaved" data-unsaved-note hidden>Unsaved changes</span></div>
   </form>
   <p class="hint">Time zone: {{$u.Timezone}} · Created {{date $u.CreatedAt}} · Owns {{.Data.Tasks}} task(s).
   Moving someone to another family leaves their shared tasks with the old one.</p>

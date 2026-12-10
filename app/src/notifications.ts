@@ -1,5 +1,5 @@
-// Push notifications: permission, the Android channel, the "Done" button
-// on task notifications, and registering this phone's Expo push token with
+// Push notifications: permission, the Android channel, the Done, Tomorrow
+// and Skip buttons on task notifications, and registering this phone's Expo push token with
 // the server, which sends through Expo's push service.
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
@@ -7,7 +7,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import type { Api } from './api';
-import { ACTION_DONE, NOTIFICATION_CATEGORY, NOTIFICATION_CHANNEL } from './config';
+import { ACTION_DONE, ACTION_POSTPONE, ACTION_SKIP, NOTIFICATION_CATEGORY, NOTIFICATION_CHANNEL } from './config';
 
 // Show notifications that arrive while the app is open, too.
 Notifications.setNotificationHandler({
@@ -21,7 +21,8 @@ Notifications.setNotificationHandler({
 
 let prepared = false;
 
-// prepare sets up the channel and the Done category (once per launch).
+// prepare sets up the channel and the task category's buttons (once per
+// launch).
 async function prepare(): Promise<void> {
   if (prepared) return;
   prepared = true;
@@ -32,15 +33,16 @@ async function prepare(): Promise<void> {
       sound: 'default',
     });
   }
-  await Notifications.setNotificationCategoryAsync(NOTIFICATION_CATEGORY, [
-    {
-      identifier: ACTION_DONE,
-      buttonTitle: 'Done',
-      // The app comes forward to send it; iOS asks for the phone to be
-      // unlocked first.
-      options: { opensAppToForeground: true },
-    },
-  ]);
+  // The app comes forward to send each one; iOS asks for the phone to be
+  // unlocked first.
+  await Notifications.setNotificationCategoryAsync(
+    NOTIFICATION_CATEGORY,
+    [
+      [ACTION_DONE, 'Done'],
+      [ACTION_POSTPONE, 'Tomorrow'],
+      [ACTION_SKIP, 'Skip'],
+    ].map(([identifier, buttonTitle]) => ({ identifier, buttonTitle, options: { opensAppToForeground: true } }))
+  );
 }
 
 export type PushStatus = 'on' | 'denied' | 'unavailable' | 'error';
@@ -72,17 +74,21 @@ export async function registerForPush(api: Api): Promise<{ status: PushStatus; d
   }
 }
 
-// What a tapped notification asks for.
-export type NotificationIntent = { taskId: number; done: boolean };
+// What a tapped notification asks for: to open the task (action null), or
+// one of its buttons.
+export type NotificationAction = 'done' | 'postpone' | 'skip';
+export type NotificationIntent = { taskId: number; action: NotificationAction | null };
 
-// intentOf reads a notification response: which task, and whether the
-// Done button was pressed (rather than the notification itself).
+const actions: Record<string, NotificationAction> = { [ACTION_DONE]: 'done', [ACTION_POSTPONE]: 'postpone', [ACTION_SKIP]: 'skip' };
+
+// intentOf reads a notification response: which task, and which button
+// was pressed (none when the notification itself was tapped).
 export function intentOf(response: Notifications.NotificationResponse | null): NotificationIntent | null {
   if (!response) return null;
   const data = response.notification.request.content.data as { taskId?: unknown } | undefined;
   const taskId = typeof data?.taskId === 'number' ? data.taskId : Number(data?.taskId);
   if (!Number.isFinite(taskId) || taskId <= 0) return null;
-  return { taskId, done: response.actionIdentifier === ACTION_DONE };
+  return { taskId, action: actions[response.actionIdentifier] ?? null };
 }
 
 // Dismisses a task's notifications once it has been dealt with.

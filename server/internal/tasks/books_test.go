@@ -58,7 +58,7 @@ func TestBookNamesAndRecipesAreUnique(t *testing.T) {
 	}
 	// The same task, or another with its title, can't go in twice.
 	tid := *f.recipes(book)[0].TaskID
-	if err := f.svc.AddTask(f.ann, book, tid); !isInvalid(err, "already in Pool care") {
+	if err := f.svc.AddTask(f.ann, book, tid); !isInvalid(err, "already in the recipe book “Pool care”") {
 		t.Errorf("same task twice: err = %v", err)
 	}
 	other, _ := f.svc.Create(f.ann, daily("skim POOL"))
@@ -135,7 +135,7 @@ func TestImportStartsPausedAndTurnsOn(t *testing.T) {
 		t.Errorf("ann sees carl's task state %q", got)
 	}
 
-	if _, err := f.svc.ImportBook(f.carl, public); !isInvalid(err, `already have a recipe book called "Pool care"`) {
+	if _, err := f.svc.ImportBook(f.carl, public); !isInvalid(err, "already have a recipe book called “Pool care”") {
 		t.Errorf("second import: %v", err)
 	}
 
@@ -220,7 +220,7 @@ func TestExportImportFile(t *testing.T) {
 		t.Errorf("duplicate titles: %v", err)
 	}
 	bad.Recipes[1].Title, bad.Recipes[1].Repeat = "Fine", "hourly"
-	if _, err := f.svc.ImportFile(f.carl, bad); !isInvalid(err, `task 2 ("Fine")`) {
+	if _, err := f.svc.ImportFile(f.carl, bad); !isInvalid(err, "task 2 (“Fine”)") {
 		t.Errorf("bad repeat: %v", err)
 	}
 	bad.Format = "something"

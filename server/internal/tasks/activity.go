@@ -205,13 +205,14 @@ func DescribeActivity(a store.Activity) ActivityLine {
 			store.EventDeleted:   "deleted the task " + q,
 			store.EventCompleted: "marked " + q + " done",
 			store.EventSkipped:   "skipped " + q + " this time",
+			store.EventPostponed: "put off " + q + " until tomorrow",
 			store.EventMissed:    "logged " + q + " as missed",
 			store.EventPaused:    "paused " + q,
 			store.EventResumed:   "resumed " + q,
 			store.EventNotified:  "sent the reminder for " + q,
 			store.EventReminded:  "sent a follow-up reminder for " + q,
 		}[a.Kind]
-		if (a.Kind == store.EventCompleted || a.Kind == store.EventSkipped) && a.Detail != "" {
+		if (a.Kind == store.EventCompleted || a.Kind == store.EventSkipped || a.Kind == store.EventPostponed) && a.Detail != "" {
 			l.Detail = "Note: " + a.Detail
 		}
 		if a.Kind == store.EventNotified || a.Kind == store.EventReminded {

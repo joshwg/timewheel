@@ -159,15 +159,20 @@ func (a *API) deleteBook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// addRecipe adds a task (task_id) or several (task_ids) to a book.
 func (a *API) addRecipe(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TaskID int64 `json:"task_id"`
+		TaskID  int64   `json:"task_id"`
+		TaskIDs []int64 `json:"task_ids"`
 	}
 	if !read(w, r, &in) {
 		return
 	}
+	if in.TaskID != 0 {
+		in.TaskIDs = append(in.TaskIDs, in.TaskID)
+	}
 	u := from(r).User
-	if err := a.Tasks.AddTask(u, pathID(r), in.TaskID); err != nil {
+	if _, err := a.Tasks.AddTasks(u, pathID(r), in.TaskIDs); err != nil {
 		a.bookError(w, err)
 		return
 	}

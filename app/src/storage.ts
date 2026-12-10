@@ -1,6 +1,7 @@
 // What the app keeps on the phone, all in the secure store (Keychain on
 // iOS, Keystore-backed storage on Android): the server address, the device
-// token from logging in, and the PIN's salted hash.
+// token from logging in, the PIN's salted hash, and the settings a new
+// task's form starts from.
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
@@ -92,4 +93,37 @@ export async function biometricEnabled(): Promise<boolean> {
 export async function setBiometricEnabled(on: boolean): Promise<void> {
   if (on) await set(KEYS.biometric, '1');
   else await del(KEYS.biometric);
+}
+
+// ---- the new-task form's settings ----
+
+// NewTaskPrefs are the settings a new task's form starts from: the last
+// ones used, per person on this phone.
+export type NewTaskPrefs = {
+  repeat?: string;
+  every?: number;
+  weekdays?: number[];
+  month_day?: number;
+  month?: number;
+  time?: string;
+  timezone?: string;
+  reminder_max?: number;
+  reminder_interval_hours?: number;
+  paused?: boolean;
+};
+
+// Secure-store keys allow letters, digits, ".", "-" and "_".
+const prefsKey = (username: string) => `tw.newTask.${username.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+
+export async function loadNewTaskPrefs(username: string): Promise<NewTaskPrefs | null> {
+  try {
+    const raw = await get(prefsKey(username));
+    return raw ? (JSON.parse(raw) as NewTaskPrefs) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveNewTaskPrefs(username: string, prefs: NewTaskPrefs): Promise<void> {
+  await set(prefsKey(username), JSON.stringify(prefs));
 }

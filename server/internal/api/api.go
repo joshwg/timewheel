@@ -49,6 +49,7 @@ func (a *API) Register(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/v1/tasks/{id}", a.device(a.deleteTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/complete", a.device(a.completeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/skip", a.device(a.skipTask))
+	m.HandleFunc("POST /api/v1/tasks/{id}/postpone", a.device(a.postponeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/pause", a.device(a.pauseTask))
 	m.HandleFunc("GET /api/v1/activity", a.device(a.activity))
 	m.HandleFunc("GET /api/v1/books", a.device(a.listBooks))
@@ -201,30 +202,48 @@ type FamilyJSON struct {
 // TaskJSON is a task as the app sees it. Times are RFC 3339; Input is
 // what the edit form starts from.
 type TaskJSON struct {
-	ID            int64       `json:"id"`
-	Title         string      `json:"title"`
-	Notes         string      `json:"notes"`
-	Schedule      string      `json:"schedule"`
-	Status        string      `json:"status"`
-	DueAt         *time.Time  `json:"due_at"`
-	NotifiedAt    *time.Time  `json:"notified_at"`
-	RemindersSent int         `json:"reminders_sent"`
-	Timezone      string      `json:"timezone"`
-	Shared        bool        `json:"shared"`
-	FamilyName    string      `json:"family_name"`
-	AssigneeID    *int64      `json:"assignee_id"`
-	AssigneeName  string      `json:"assignee_name"`
-	OwnerID       int64       `json:"owner_id"`
-	OwnerName     string      `json:"owner_name"`
-	CanDelete     bool        `json:"can_delete"`
-	Input         tasks.Input `json:"input"`
+	ID            int64      `json:"id"`
+	Title         string     `json:"title"`
+	Notes         string     `json:"notes"`
+	Schedule      string     `json:"schedule"`
+	Status        string     `json:"status"`
+	DueAt         *time.Time `json:"due_at"`
+	NotifiedAt    *time.Time `json:"notified_at"`
+	RemindersSent int        `json:"reminders_sent"`
+	Timezone      string     `json:"timezone"`
+	Shared        bool       `json:"shared"`
+	FamilyName    string     `json:"family_name"`
+	AssigneeID    *int64     `json:"assignee_id"`
+	AssigneeName  string     `json:"assignee_name"`
+	OwnerID       int64      `json:"owner_id"`
+	OwnerName     string     `json:"owner_name"`
+	CanDelete     bool       `json:"can_delete"`
+	// CanPostpone: the current occurrence can be put off until tomorrow.
+	CanPostpone bool `json:"can_postpone"`
+	// Books are the recipe books u can see that hold the task.
+	Books []TaskBookJSON `json:"books"`
+	Input tasks.Input    `json:"input"`
 }
 
-func taskJSON(u store.User, t store.Task, now time.Time) TaskJSON {
+// TaskBookJSON is a recipe book holding a task; RecipeID is its copy
+// there (to take it out with DELETE /api/v1/books/{id}/recipes/{rid}).
+type TaskBookJSON struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	RecipeID int64  `json:"recipe_id"`
+	CanEdit  bool   `json:"can_edit"`
+}
+
+func taskJSON(u store.User, t store.Task, now time.Time, links []store.BookLink) TaskJSON {
+	books := make([]TaskBookJSON, 0, len(links))
+	for _, l := range links {
+		books = append(books, TaskBookJSON{ID: l.Book.ID, Name: l.Book.Name, RecipeID: l.RecipeID, CanEdit: tasks.CanEditBook(u, l.Book)})
+	}
+	_, postpone := tasks.PostponeTo(t, now)
 	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(u.Clock24), Status: tasks.Status(t, now),
 		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
 		Shared: t.FamilyID != nil, FamilyName: t.FamilyName, AssigneeID: t.AssigneeID, AssigneeName: t.AssigneeName,
-		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), Input: tasks.InputFor(t)}
+		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), CanPostpone: postpone, Books: books, Input: tasks.InputFor(t)}
 }
 
 // EventJSON is one line of a task's history.
@@ -401,10 +420,19 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, err)
 		return
 	}
+	ids := make([]int64, len(list))
+	for i, t := range list {
+		ids[i] = t.ID
+	}
+	links, err := a.Tasks.BooksOf(u, ids)
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
 	now := time.Now()
 	out := make([]TaskJSON, 0, len(list))
 	for _, t := range list {
-		out = append(out, taskJSON(u, t, now))
+		out = append(out, taskJSON(u, t, now, links[t.ID]))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
 }
@@ -425,7 +453,12 @@ func (a *API) writeTask(w http.ResponseWriter, u store.User, id int64, status in
 	for _, e := range events {
 		evs = append(evs, EventJSON{Kind: e.Kind, UserName: e.UserName, DueAt: e.DueAt, Note: e.Note, At: e.At})
 	}
-	writeJSON(w, status, map[string]any{"task": taskJSON(u, t, time.Now()), "events": evs})
+	links, err := a.Tasks.BooksOf(u, []int64{id})
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
+	writeJSON(w, status, map[string]any{"task": taskJSON(u, t, time.Now(), links[id]), "events": evs})
 }
 
 func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
@@ -473,6 +506,10 @@ func (a *API) completeTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) skipTask(w http.ResponseWriter, r *http.Request) {
 	a.finish(w, r, a.Tasks.Skip)
+}
+
+func (a *API) postponeTask(w http.ResponseWriter, r *http.Request) {
+	a.finish(w, r, a.Tasks.Postpone)
 }
 
 func (a *API) finish(w http.ResponseWriter, r *http.Request, fn func(store.User, int64, string) error) {

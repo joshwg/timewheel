@@ -3,8 +3,22 @@
 Recurring reminders for families: "change the furnace filter every 3 months",
 "trash out Tuesdays and Fridays at 7:30". When a task comes due, the people
 it's for get a push notification and an email. Reminders repeat until someone
-marks the task **Done** (or **Skip**s it), up to a limit, and each step goes
-into the task's history.
+responds, up to a limit, and each step goes into the task's history.
+
+When a task is due there are three answers, on the Tasks list, the task's
+page, the app, and the phone notification's buttons:
+
+- **Done**: it was done. On to the next occurrence.
+- **Tomorrow** ("Do tomorrow" on the task's page): put this occurrence off
+  until tomorrow at the same time. It is announced again then, and its
+  reminders start over. An occurrence of a daily task that falls in between
+  is folded into it, not counted as missed. Only for an occurrence due
+  today or earlier.
+- **Skip**: not doing it this time. The occurrence closes as *skipped*, not
+  done, and the task moves on to the next one.
+
+If nobody answers, the occurrence is logged as *missed* when the next one
+comes round.
 
 | Part | What | Where |
 |---|---|---|
@@ -45,6 +59,13 @@ into the task's history.
   is notified of each such change. Changes made by family members aren't
   reported.
 
+## The Tasks page
+
+Due tasks come first, then upcoming ones, then paused and finished ones.
+Search by name and pick a timeframe for the upcoming ones. **Hide paused
+tasks** leaves paused tasks out and says how many it hid; the browser
+remembers the choice.
+
 ## Recipe books
 
 A recipe book is a named set of tasks. Anyone can make one (**Recipe
@@ -60,10 +81,22 @@ books**), and add copies of their tasks to it, each title once.
   recipe at a time. A book whose name you already use can't be imported.
 - A recipe keeps a link to its task, so turning it on resumes that task, or
   makes a new one if the task was deleted.
+- A task can be in any number of books, each with its own copy. Taking it
+  out of one leaves the others alone, but the books share the one task:
+  pausing it from one book pauses it everywhere.
+- Ways to add tasks:
+  - On the Tasks page, drag a task onto one of the books in the strip above
+    the list. The strip appears only with a mouse, since drag and drop
+    doesn't work on touch screens.
+  - On a book's page, tick any number of tasks and add them together.
+  - On a task's page, pick a book it isn't in yet.
+- Tasks in books show a book mark with the books' names, on the Tasks list
+  and in the app. A task's page lists its books, and the × beside each one
+  takes it out.
 
 ## Activity
 
-The **Activity** page shows what has happened in your family: tasks created, edited, done, skipped, missed, paused and deleted; every reminder sent, with who got it and how; recipe-book changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or book they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
+The **Activity** page shows what has happened in your family: tasks created, edited, done, put off until tomorrow, skipped, missed, paused and deleted; every reminder sent, with who got it and how; recipe-book changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or book they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
 
 Open web pages keep themselves up to date. When something someone may see is logged (a task done, a reminder sent, a book changed, a device added), the server tells their open pages over a Server-Sent Events stream (`GET /events`). Each page fetches itself and swaps in the parts that changed. It leaves alone anything being typed in, and only tabs on screen keep a stream open. These refreshes don't count as activity, so a tab left open still signs out after the idle timeout.
 
@@ -73,6 +106,14 @@ Each family keeps whichever is larger: its last year of entries or its newest 10
 
 `once`, or every N `days`, `weeks` (on chosen weekdays), `months` (on a day,
 or the last day) or `years`, at a time of day in a time zone.
+
+A new task's form starts from the schedule (all but the start date),
+reminder and paused settings you last used. They are remembered as you
+change them, per person, in that browser or on that phone.
+
+The time of day is chosen from a list in 15-minute steps (00:00 to 23:45).
+A time between the steps, such as one set through the API, stays listed for
+that task.
 
 Times show on a 12-hour clock (6:30 PM) unless the user picks the
 **24-hour clock** (18:30) under Account on the website or Settings in the
