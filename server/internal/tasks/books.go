@@ -229,42 +229,101 @@ func recipeFrom(t store.Task, book int64) store.Recipe {
 }
 
 // AddTask copies a task u can see into a book u can change, linked to
-// the task. A book holds each title once.
+// the task (see AddTasks).
 func (s *Service) AddTask(u store.User, bookID, taskID int64) error {
-	b, err := s.editableBook(u, bookID)
-	if err != nil {
-		return err
-	}
-	t, err := s.Get(u, taskID)
-	if err != nil {
-		return err
-	}
-	r := recipeFrom(t, b.ID)
-	r.TaskID = &t.ID
-	_, err = s.Store.AddRecipe(r, s.now())
-	if errors.Is(err, store.ErrRecipeExists) {
-		return invalid("%s is already in the recipe book %s", quote(t.Title), quote(b.Name))
-	}
-	if err != nil {
-		return bookError(err, b.Name)
-	}
-	s.logBook(u, b, "added", t.Title)
-	s.tellBook(u, b, "added "+quote(t.Title)+" to the recipe book "+quote(b.Name))
-	return nil
+	_, err := s.AddTasks(u, bookID, []int64{taskID}, false)
+	return err
 }
 
-// AddTasks adds several tasks to a book (see AddTask) and returns how
-// many it added. It stops at the first problem.
-func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64) (int, error) {
+// Renamed is a task whose title the book already holds for another
+// task, and the numbered title its copy would get ("Mow lawn 2").
+type Renamed struct {
+	TaskID       int64
+	Title, AsNew string
+}
+
+// TitlesTakenError says the book already holds the titles of some of the
+// tasks being added (for other tasks): add them again with renumber set
+// to number their copies.
+type TitlesTakenError struct {
+	Book    string
+	Renamed []Renamed
+}
+
+func (e *TitlesTakenError) Error() string {
+	if len(e.Renamed) == 1 {
+		r := e.Renamed[0]
+		return fmt.Sprintf("the recipe book %s already has a task called %s. Add this one as %s?", quote(e.Book), quote(r.Title), quote(r.AsNew))
+	}
+	var was, as []string
+	for _, r := range e.Renamed {
+		was, as = append(was, quote(r.Title)), append(as, quote(r.AsNew))
+	}
+	return fmt.Sprintf("the recipe book %s already has tasks called %s. Add these as %s?", quote(e.Book),
+		strings.Join(was, ", "), strings.Join(as, ", "))
+}
+
+// AddTasks copies tasks u can see into a book u can change, each linked
+// to its task, and returns how many it added. A book holds each title
+// once: a task already in it is refused, and one whose title another of
+// its tasks has gets a *TitlesTakenError, before anything is added,
+// unless renumber is set, which adds its copy as "Title 2" (or the next
+// free number).
+func (s *Service) AddTasks(u store.User, bookID int64, taskIDs []int64, renumber bool) (int, error) {
 	if len(taskIDs) == 0 {
 		return 0, invalid("choose a task to add")
 	}
-	for i, id := range taskIDs {
-		if err := s.AddTask(u, bookID, id); err != nil {
-			return i, err
+	b, err := s.editableBook(u, bookID)
+	if err != nil {
+		return 0, err
+	}
+	rs, err := s.Store.Recipes(b.ID)
+	if err != nil {
+		return 0, err
+	}
+	taken := map[string]bool{}
+	linked := map[int64]bool{}
+	for _, r := range rs {
+		taken[titleKey(r.Title)] = true
+		if r.TaskID != nil {
+			linked[*r.TaskID] = true
 		}
 	}
-	return len(taskIDs), nil
+	// Check them all first: the copies, numbered where needed.
+	var copies []store.Recipe
+	clash := &TitlesTakenError{Book: b.Name}
+	for _, id := range taskIDs {
+		t, err := s.Get(u, id)
+		if err != nil {
+			return 0, err
+		}
+		if linked[t.ID] {
+			return 0, invalid("%s is already in the recipe book %s", quote(t.Title), quote(b.Name))
+		}
+		linked[t.ID] = true
+		r := recipeFrom(t, b.ID)
+		r.TaskID = &t.ID
+		if taken[titleKey(r.Title)] {
+			r.Title = NumberedTitle(r.Title, taken)
+			clash.Renamed = append(clash.Renamed, Renamed{TaskID: t.ID, Title: t.Title, AsNew: r.Title})
+		}
+		taken[titleKey(r.Title)] = true
+		copies = append(copies, r)
+	}
+	if len(clash.Renamed) > 0 && !renumber {
+		return 0, clash
+	}
+	for i, r := range copies {
+		if _, err := s.Store.AddRecipe(r, s.now()); err != nil {
+			if errors.Is(err, store.ErrRecipeExists) { // added meanwhile
+				return i, invalid("the recipe book %s already has a task called %s", quote(b.Name), quote(r.Title))
+			}
+			return i, bookError(err, b.Name)
+		}
+		s.logBook(u, b, "added", r.Title)
+		s.tellBook(u, b, "added "+quote(r.Title)+" to the recipe book "+quote(b.Name))
+	}
+	return len(copies), nil
 }
 
 // BooksOf returns, for each of the tasks in a recipe book, the books u
@@ -364,6 +423,11 @@ func (s *Service) setRecipeOn(u store.User, b store.Book, r store.Recipe, on boo
 		if err != nil {
 			return false, err
 		}
+		taken, err := s.TakenTitles(owner, 0)
+		if err != nil {
+			return false, err
+		}
+		t.Title = NumberedTitle(t.Title, taken)
 		_, err = s.Store.CreateTaskForRecipe(t, r.ID, u.ID, s.now())
 		return err == nil, err
 	case state == "none", state == "finished", (state == "on") == on:
@@ -494,7 +558,8 @@ func (s *Service) ExportBook(u store.User, id int64) (BookFile, error) {
 }
 
 // ImportFile makes u's own private copy of an exported book, with a
-// paused task from every recipe. It refuses a book whose name u or their
+// paused task from every recipe (numbered when u has a task by that title
+// already: see NumberedTitle). It refuses a book whose name u or their
 // family already use, and a book with the same title twice.
 func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	if f.Format != BookFileFormat {
@@ -513,6 +578,10 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	seen := map[string]bool{}
 	var recipes []store.Recipe
 	var tasks []store.Task
+	taken, err := s.TakenTitles(u, 0) // tasks it makes are numbered past these
+	if err != nil {
+		return 0, err
+	}
 	for i, rf := range f.Recipes {
 		// Check and normalise the recipe as a task: the same rules apply.
 		probe := Input{Title: rf.Title, Notes: rf.Notes, Repeat: rf.Repeat, Every: rf.Every, Weekdays: rf.Weekdays,
@@ -531,6 +600,8 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 		if t, err = s.taskFromRecipe(u, r, true); err != nil {
 			return 0, err
 		}
+		t.Title = NumberedTitle(t.Title, taken)
+		taken[titleKey(t.Title)] = true
 		recipes, tasks = append(recipes, r), append(tasks, t)
 	}
 	book := store.Book{OwnerID: u.ID, FamilyID: u.FamilyID, Name: in.Name, Description: in.Description}

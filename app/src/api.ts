@@ -72,6 +72,8 @@ export type Task = {
   can_delete: boolean;
   // The current occurrence can be put off until tomorrow.
   can_postpone: boolean;
+  created_at?: string;
+  updated_at?: string; // any change, done or skipped included (absent from older servers)
   // The recipe books holding it (absent from older servers).
   books?: TaskBook[];
   input: TaskInput;
@@ -137,6 +139,30 @@ export type ActivityType = '' | 'task' | 'notified' | 'book' | 'device';
 // SignedOutError is thrown when the server no longer accepts the token.
 export class SignedOutError extends Error {}
 
+// ApiError is a refusal from the server: its status and JSON body (null
+// when it had none) come with the message.
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown
+  ) {
+    super(message);
+  }
+}
+
+// A task whose title the recipe book already holds for another task, and
+// the title its copy would get (a 409 from adding to a book).
+export type Renamed = { task_id: number; title: string; as_new: string };
+
+// renamedIn reads the numbered titles from a refused add to a book, or
+// null when it was refused for another reason.
+export function renamedIn(err: unknown): Renamed[] | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const list = (err.body as { renamed?: Renamed[] } | null)?.renamed;
+  return Array.isArray(list) && list.length > 0 ? list : null;
+}
+
 export function normalizeUrl(url: string): string {
   let u = url.trim().replace(/\/+$/, '');
   if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`;
@@ -145,23 +171,23 @@ export function normalizeUrl(url: string): string {
 
 // Turns an HTTP failure into a message a person can act on, using the
 // server's {"error": "..."} body when it sent one.
-async function describeFailure(res: Response): Promise<string> {
-  let detail = '';
+async function describeFailure(res: Response): Promise<{ message: string; body: unknown }> {
+  let body: unknown = null;
   try {
-    const body = await res.json();
-    if (body && typeof body.error === 'string') detail = body.error;
+    body = await res.json();
   } catch {
     // not JSON (an Apache error page, say)
   }
-  if (detail) return detail;
+  const detail = (body as { error?: unknown } | null)?.error;
+  if (typeof detail === 'string' && detail) return { message: detail, body };
   switch (res.status) {
     case 404:
-      return "That address doesn't look like a Timewheel server (404).";
+      return { message: "That address doesn't look like a Timewheel server (404).", body };
     case 502:
     case 503:
-      return `The server isn't running behind that address (${res.status}).`;
+      return { message: `The server isn't running behind that address (${res.status}).`, body };
     default:
-      return `The server answered ${res.status}.`;
+      return { message: `The server answered ${res.status}.`, body };
   }
 }
 
@@ -182,10 +208,11 @@ async function request<T>(server: string, path: string, init: RequestInit & { to
       throw new Error("Couldn't reach the server. Check your connection and the server address.");
     }
     if (res.status === 401 && init.token) {
-      throw new SignedOutError(await describeFailure(res));
+      throw new SignedOutError((await describeFailure(res)).message);
     }
     if (!res.ok) {
-      throw new Error(await describeFailure(res));
+      const { message, body } = await describeFailure(res);
+      throw new ApiError(message, res.status, body);
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
@@ -257,8 +284,10 @@ export class Api {
   deleteBook = (id: number) => this.call<void>('DELETE', `/api/v1/books/${id}`);
   addToBook = async (id: number, taskId: number) =>
     (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_id: taskId })).book;
-  addManyToBook = async (id: number, taskIds: number[]) =>
-    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_ids: taskIds })).book;
+  // addManyToBook adds tasks to a book; with renumber, ones whose titles
+  // it holds for other tasks go in numbered (see renamedIn).
+  addManyToBook = async (id: number, taskIds: number[], renumber = false) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_ids: taskIds, renumber })).book;
   removeRecipe = async (id: number, recipeId: number) =>
     (await this.call<{ book: Book }>('DELETE', `/api/v1/books/${id}/recipes/${recipeId}`)).book;
   setRecipeOn = async (id: number, recipeId: number, on: boolean) =>

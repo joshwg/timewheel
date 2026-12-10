@@ -95,6 +95,24 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   const [error, setError] = useState('');
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
 
+  // The titles of the other tasks the user sees (lower case): a title
+  // already in use can't be saved (a task's own saved one may stay).
+  const [taken, setTaken] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    let live = true;
+    api
+      .tasks()
+      .then((list) => {
+        if (live) setTaken(new Set(list.filter((x) => x.id !== editing?.task.id).map((x) => x.title.trim().toLowerCase())));
+      })
+      .catch(() => {}); // the server still checks
+    return () => {
+      live = false;
+    };
+  }, [api, editing]);
+  const titleKey = form.title.trim().toLowerCase();
+  const clash = titleKey !== '' && titleKey !== editing?.task.title.trim().toLowerCase() && taken.has(titleKey);
+
   // A new task starts from the schedule, reminder and paused settings last
   // used on this phone, and remembers them as they change.
   const username = me?.user.username ?? '';
@@ -153,6 +171,11 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
       <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
         <ErrorText>{error}</ErrorText>
         <Field label="Title" value={form.title} onChangeText={(v) => set('title', v)} maxLength={120} placeholder="e.g. Change the furnace filter" />
+        {clash ? (
+          <Text style={{ color: t.err, marginTop: -8, marginBottom: 12 }}>
+            There's already a task called “{form.title.trim()}”. Give this one a different name.
+          </Text>
+        ) : null}
         <Field
           label="Notes"
           hint="Optional; included in notifications."
@@ -316,7 +339,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
           <Text style={{ color: t.fg, flex: 1 }}>Paused (no notifications)</Text>
           <Switch value={form.paused} onValueChange={(v) => set('paused', v)} trackColor={{ true: t.accent }} />
         </View>
-        <Button title={editing ? 'Save' : 'Create task'} onPress={save} busy={busy} />
+        <Button title={editing ? 'Save' : 'Create task'} onPress={save} busy={busy} disabled={clash} />
         {editing ? <Hint style={{ marginTop: 8 }}>Saving restarts the current occurrence from the new schedule.</Hint> : null}
       </ScrollView>
     </KeyboardAvoidingView>

@@ -31,16 +31,28 @@
   <a class="button" href="/tasks/new">+ New task</a>
 </div>
 {{$now := .Now}}
-{{if .Data.Any}}
-<form method="get" action="/" class="row search" role="search" data-live-search>
-  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Task name contains…" aria-label="Search tasks by name" autocomplete="off">
-  {{with .Data.When}}<input type="hidden" name="when" value="{{.}}">{{end}}
-  <button class="ghost">Search</button>
-  <a href="/{{with .Data.When}}?when={{.}}{{end}}" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
+{{if .Data.Any}}{{$f := .Data.F}}
+<form method="get" action="/" class="search" role="search" data-live-search>
+  <div class="row">
+    <input type="search" name="q" value="{{$f.Q}}" placeholder="Name or notes contain…" aria-label="Search tasks by name or notes" autocomplete="off">
+    {{with $f.Frame}}<input type="hidden" name="when" value="{{.}}">{{end}}
+    <button class="ghost">Search</button>
+    <a href="/" data-clear{{if not (or $f.Q $f.Narrowed $f.Frame)}} hidden{{end}}>Clear</a>
+  </div>
+  <div class="row wrap filters">
+    <select name="status" aria-label="Status">{{range .Data.Opts.Statuses}}<option value="{{.Key}}"{{if eq .Key $f.Status}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <select name="repeat" aria-label="Schedule">{{range .Data.Opts.Repeats}}<option value="{{.Key}}"{{if eq .Key $f.Repeat}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    {{if .Data.Books}}<select name="book" aria-label="Recipe book">
+      <option value="">Any recipe book</option>
+      {{range .Data.Books}}<option value="{{.ID}}"{{if eq .ID $f.Book}} selected{{end}}>In {{.Name}}</option>{{end}}
+      <option value="-1"{{if eq $f.Book -1}} selected{{end}}>In no recipe book</option>
+    </select>{{end}}
+    {{if .Data.InFamily}}<select name="who" aria-label="Whose">{{range .Data.Opts.Whos}}<option value="{{.Key}}"{{if eq .Key $f.Who}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
+    <label class="inline sort">Sort by <select name="sort">{{range .Data.Opts.Sorts}}<option value="{{.Key}}"{{if eq .Key $f.Sort}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+  </div>
 </form>
 <form method="get" action="/" class="row hide-paused" data-hide-paused>
-  {{with .Data.Q}}<input type="hidden" name="q" value="{{.}}">{{end}}
-  {{with .Data.When}}<input type="hidden" name="when" value="{{.}}">{{end}}
+  {{range .Data.Params}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
   <input type="hidden" name="paused" value="show">
   <label class="inline"><input type="checkbox" name="paused" value="hide"{{if .Data.HidePaused}} checked{{end}}> Hide paused tasks</label>
   <noscript><button class="ghost small">Apply</button></noscript>
@@ -56,9 +68,9 @@
 </div>
 {{end}}
 <div data-live-results data-live="tasks" aria-live="polite">
-{{if .Data.Q}}
+{{if or .Data.F.Q .Data.F.Narrowed}}
 <p class="hint search-count">
-  {{if eq .Data.Total 0}}No task has “{{.Data.Q}}” in its name.
+  {{if eq .Data.Total 0}}No task matches{{with .Data.F.Q}} “{{.}}”{{end}}{{if .Data.F.Narrowed}} with these filters{{end}}.
   {{else if lt .Data.Shown .Data.Total}}Showing {{.Data.Shown}} of {{.Data.Total}} matches.
     {{with .Data.AllURL}}<a href="{{.}}">Show all {{$.Data.Total}}</a>{{else}}Type at least {{.Data.MinChars}} characters to see them all.{{end}}
   {{else}}{{.Data.Total}} match{{if ne .Data.Total 1}}es{{end}}.{{end}}
@@ -70,6 +82,7 @@
   <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
 </section>
 {{end}}
+{{if or (eq .Data.F.Status "") (eq .Data.F.Status "upcoming")}}
 <section>
   <div class="section-head">
     <h2>Upcoming</h2>
@@ -80,10 +93,11 @@
   {{if .Data.Upcoming}}
   <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
   {{else if lt .Data.Shown .Data.Total}}<p class="hint">More matches than shown; see above.</p>
-  {{else if .Data.Q}}<p class="hint">No upcoming task has “{{.Data.Q}}” in its name{{if .Data.When}} in this timeframe{{end}}.</p>
-  {{else if .Data.When}}<p class="hint">Nothing coming up in this timeframe.</p>
+  {{else if or .Data.F.Q .Data.F.Narrowed}}<p class="hint">No upcoming task matches{{if .Data.F.Frame}} in this timeframe{{end}}.</p>
+  {{else if .Data.F.Frame}}<p class="hint">Nothing coming up in this timeframe.</p>
   {{else}}<p class="hint">Nothing scheduled. <a href="/tasks/new">Create a task</a> to get reminders.</p>{{end}}
 </section>
+{{end}}
 {{if .Data.PausedHidden}}<p class="hint paused-hidden">{{.Data.PausedHidden}} paused task{{if ne .Data.PausedHidden 1}}s{{end}} hidden.</p>{{end}}
 {{if .Data.Inactive}}
 <section>

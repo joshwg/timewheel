@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, Text, View, KeyboardAvoidingView } from 'react-native';
 
 import type { Api, Book, BookInput, Recipe, Task } from '../api';
+import { addToBookAsking } from '../bookAdd';
 import { useTheme } from '../theme';
 import { Button, Card, ErrorText, Field, Header, Hint, Label } from '../ui';
 
@@ -50,14 +51,15 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   }, [load]);
 
   // run does one change and shows the book it returns.
-  const run = async (what: string, fn: () => Promise<Book | void>, done = '') => {
+  // done is the message after it worked (or says it, once fn has run).
+  const run = async (what: string, fn: () => Promise<Book | void>, done: string | (() => string) = '') => {
     setBusy(what);
     setError('');
     setMessage('');
     try {
       const b = await fn();
       if (b) setBook(b);
-      setMessage(done);
+      setMessage(typeof done === 'function' ? done() : done);
       onChanged();
     } catch (err) {
       setError((err as Error).message);
@@ -304,7 +306,16 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
                         onPress={() => {
                           const ids = ticked;
                           setAdding(null);
-                          run('add', () => api.addManyToBook(book.id, ids), ids.length > 1 ? `Added ${ids.length} tasks.` : 'Added.');
+                          let added = false;
+                          run(
+                            'add',
+                            async () => {
+                              const b = await addToBookAsking(api, book.id, ids);
+                              added = b !== null;
+                              return b ?? undefined;
+                            },
+                            () => (!added ? '' : ids.length > 1 ? `Added ${ids.length} tasks.` : 'Added.')
+                          );
                         }}
                       />
                     ) : null}

@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"timewheel/internal/config"
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
 )
@@ -296,7 +299,9 @@ func TestMatchesAndWithin(t *testing.T) {
 		due := time.Date(2026, 12, day, hour, 0, 0, 0, f.clock.Location())
 		return store.Task{Title: "Change the Furnace filter", State: store.TaskState{DueAt: &due}}
 	}
-	if !Matches(at(8, 9), "furnace") || !Matches(at(8, 9), "") || Matches(at(8, 9), "oven") {
+	noted := at(8, 9)
+	noted.Notes = "the one in the basement"
+	if !Matches(at(8, 9), "furnace") || !Matches(at(8, 9), "") || Matches(at(8, 9), "oven") || !Matches(noted, "BASEMENT") {
 		t.Error("Matches")
 	}
 	for _, c := range []struct {
@@ -447,7 +452,7 @@ func TestSearchShowsAFewUnlessLongEnough(t *testing.T) {
 		{"pla", true, 12, 12},
 		{"dish", false, 1, 1},
 	} {
-		shown, total := Search(list, c.q, c.all, "", "America/Denver", f.clock)
+		shown, total := Search(f.ann, list, Filter{Q: c.q, All: c.all}, nil, f.clock)
 		if len(shown) != c.shown || total != c.got {
 			t.Errorf("Search(%q, all=%v) = %d of %d, want %d of %d", c.q, c.all, len(shown), total, c.shown, c.got)
 		}
@@ -560,13 +565,14 @@ func TestTaskInSeveralBooks(t *testing.T) {
 	mow, _ := f.svc.Create(f.ann, shared)
 	water, _ := f.svc.Create(f.ann, daily("Water"))
 
-	if n, err := f.svc.AddTasks(f.ann, yard, []int64{mow, water}); err != nil || n != 2 {
+	if n, err := f.svc.AddTasks(f.ann, yard, []int64{mow, water}, false); err != nil || n != 2 {
 		t.Fatalf("adding two: %d, %v", n, err)
 	}
 	if err := f.svc.AddTask(f.ann, spring, mow); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := f.svc.AddTasks(f.ann, spring, []int64{water, mow}); n != 1 || !isInvalid(err, "already in") {
+	// One already there: nothing is added.
+	if n, err := f.svc.AddTasks(f.ann, spring, []int64{water, mow}, false); n != 0 || !isInvalid(err, "already in") || len(f.recipes(spring)) != 1 {
 		t.Fatalf("adding one already there: %d, %v", n, err)
 	}
 	if err := f.svc.AddTask(f.carl, carls, mow); !errors.Is(err, store.ErrNotFound) {
@@ -606,5 +612,213 @@ func TestTaskInSeveralBooks(t *testing.T) {
 	}
 	if err := f.svc.RemoveTaskFromBook(f.carl, spring, water); !errors.Is(err, ErrBookForbidden) && !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("carl changing ann's book: %v", err)
+	}
+}
+
+// TestFiltersAndSorts: the Tasks page's filters narrow the list, and its
+// sort orders reorder it.
+func TestFiltersAndSorts(t *testing.T) {
+	f := newFixture(t)
+	mk := func(u store.User, in Input) int64 {
+		t.Helper()
+		id, err := f.svc.Create(u, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.clock = f.clock.Add(time.Minute) // distinct created times
+		return id
+	}
+	water := mk(f.ann, Input{Title: "Water plants", Repeat: "daily", Time: "09:00"})
+	shared := daily("Bins")
+	shared.Shared = true
+	shared.AssigneeID = f.ann.ID
+	bins := mk(f.bob, shared)
+	filter := Input{Title: "Furnace filter", Notes: "basement", Repeat: "monthly", Time: "10:00", ReminderHrs: 24}
+	furnace := mk(f.ann, filter)
+	once := mk(f.ann, Input{Title: "Call plumber", Repeat: "once", Time: "08:30", Start: "2026-12-09"})
+	if err := f.svc.SetPaused(f.ann, furnace, true); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Hour) // 09:0x: Water and Bins are due
+	book := f.bookWith(f.ann, BookInput{Name: "House"})
+	if err := f.svc.AddTask(f.ann, book, furnace); err != nil {
+		t.Fatal(err)
+	}
+
+	list, _ := f.st.VisibleTasks(f.ann)
+	books, _ := f.svc.BooksOf(f.ann, []int64{water, bins, furnace, once})
+	titles := func(fl Filter) string {
+		shown, _ := Search(f.ann, list, fl, books, f.clock)
+		var out []string
+		for _, t := range shown {
+			out = append(out, t.Title)
+		}
+		return strings.Join(out, ",")
+	}
+	for _, c := range []struct {
+		name string
+		f    Filter
+		want string
+	}{
+		{"notes", Filter{Q: "basement"}, "Furnace filter"},
+		{"due", Filter{Status: "due", Sort: "name"}, "Bins,Water plants"},
+		{"paused", Filter{Status: "paused"}, "Furnace filter"},
+		{"finished", Filter{Status: "finished"}, ""},
+		{"once", Filter{Repeat: "once"}, "Call plumber"},
+		{"mine", Filter{Who: "mine", Sort: "name"}, "Call plumber,Furnace filter,Water plants"},
+		{"shared", Filter{Who: "shared"}, "Bins"},
+		{"assigned", Filter{Who: "assigned"}, "Bins"},
+		{"in book", Filter{Book: book}, "Furnace filter"},
+		{"no book", Filter{Book: NoBook, Sort: "name"}, "Bins,Call plumber,Water plants"},
+		{"name", Filter{Sort: "name"}, "Bins,Call plumber,Furnace filter,Water plants"},
+		{"newest", Filter{Sort: "newest"}, "Call plumber,Furnace filter,Bins,Water plants"},
+		{"changed", Filter{Sort: "changed", Status: "upcoming"}, "Call plumber"},
+	} {
+		if got := titles(c.f); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestTitlesAreUnique: a new or renamed task can't take a title one of
+// the person's tasks has (case ignored); tasks made from recipes are
+// numbered instead.
+func TestTitlesAreUnique(t *testing.T) {
+	f := newFixture(t)
+	shared := daily("Mow lawn")
+	shared.Shared = true
+	mow, err := f.svc.Create(f.ann, shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Create(f.bob, daily(" MOW LAWN ")); !isInvalid(err, "already a task called “MOW LAWN”") {
+		t.Fatalf("bob reusing the family's title: %v", err)
+	}
+	if _, err := f.svc.Create(f.carl, daily("Mow lawn")); err != nil {
+		t.Fatalf("carl, outside the family: %v", err)
+	}
+	water, _ := f.svc.Create(f.ann, daily("Water"))
+	rename := daily("mow lawn")
+	if err := f.svc.Update(f.ann, water, rename); !isInvalid(err, "already a task called") {
+		t.Fatalf("renaming onto a taken title: %v", err)
+	}
+	keep := daily("Mow lawn") // its own title, unchanged
+	keep.Shared = true
+	if err := f.svc.Update(f.ann, mow, keep); err != nil {
+		t.Fatalf("saving a task under its own title: %v", err)
+	}
+
+	// Importing numbers the tasks it makes past the titles in use.
+	file := BookFile{Format: BookFileFormat, Version: 1, Name: "Yard", Recipes: []RecipeFile{
+		{Title: "Mow lawn", Repeat: "weekly", Weekdays: []int{6}, Time: "09:00"}, {Title: "Rake", Repeat: "daily", Time: "09:00"}}}
+	book, err := f.svc.ImportFile(f.ann, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, r := range f.recipes(book) {
+		titles = append(titles, r.Title+"→"+f.task(*r.TaskID).Title)
+	}
+	if got := strings.Join(titles, ", "); got != "Mow lawn→Mow lawn 2, Rake→Rake" {
+		t.Fatalf("imported: %s", got)
+	}
+	if got := NumberedTitle("Mow lawn", map[string]bool{"mow lawn": true, "mow lawn 2": true}); got != "Mow lawn 3" {
+		t.Fatalf("NumberedTitle = %q", got)
+	}
+	long := strings.Repeat("x", 120)
+	if got := NumberedTitle(long, map[string]bool{long: true}); utf8.RuneCountInString(got) != 120 || !strings.HasSuffix(got, " 2") {
+		t.Fatalf("NumberedTitle of a full-length title = %q", got)
+	}
+}
+
+// TestEmoji: titles, notes, book names and descriptions with emoji are
+// kept as typed, counted by character, compared case-blind around them,
+// found by search, numbered without breaking one apart, and survive an
+// export and import.
+func TestEmoji(t *testing.T) {
+	f := newFixture(t)
+	family := "👨‍👩‍👧" // one emoji of five characters (joined by zero-width joiners)
+	in := daily("🌱 Water the Plants 💧")
+	in.Notes = "Use the 🚿 can. " + family + " job 👍🏽"
+	id, err := f.svc.Create(f.ann, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.task(id); got.Title != "🌱 Water the Plants 💧" || got.Notes != in.Notes {
+		t.Fatalf("stored %q / %q", got.Title, got.Notes)
+	}
+	if _, err := f.svc.Create(f.ann, daily("🌱 WATER THE PLANTS 💧")); !isInvalid(err, "already a task called “🌱 WATER THE PLANTS 💧”") {
+		t.Fatalf("same title, other case: %v", err)
+	}
+	if _, err := f.svc.Create(f.ann, daily("🌱 Water the Plants 💦")); err != nil {
+		t.Fatalf("a different emoji is a different title: %v", err)
+	}
+	list, _ := f.st.VisibleTasks(f.ann)
+	for _, q := range []string{"💧", "🚿", family, "👍🏽", "PLANTS 💧"} {
+		if shown, _ := Search(f.ann, list, Filter{Q: q}, nil, f.clock); len(shown) != 1 || shown[0].ID != id {
+			t.Errorf("search %q found %d", q, len(shown))
+		}
+	}
+
+	// Lengths count characters, not bytes: 120 four-byte emoji fit.
+	if _, err := f.svc.Create(f.ann, daily(strings.Repeat("🌻", config.TaskTitleMaxLength))); err != nil {
+		t.Errorf("120 emoji: %v", err)
+	}
+	if _, err := f.svc.Create(f.ann, daily(strings.Repeat("🌼", config.TaskTitleMaxLength+1))); !isInvalid(err, "at most") {
+		t.Errorf("121 emoji: %v", err)
+	}
+	// Numbering a full-length title of joined emoji cuts it at a whole
+	// character and leaves no joiner dangling.
+	long := strings.Repeat(family, config.TaskTitleMaxLength/5) // exactly 120 characters
+	got := NumberedTitle(long, map[string]bool{titleKey(long): true})
+	if !utf8.ValidString(got) || utf8.RuneCountInString(got) > config.TaskTitleMaxLength || !strings.HasSuffix(got, " 2") ||
+		strings.Contains(got, "‍ 2") {
+		t.Errorf("NumberedTitle = %q", got)
+	}
+
+	// Books: names and descriptions with emoji, case-blind unique, and
+	// through an export and import.
+	book, err := f.svc.CreateBook(f.ann, BookInput{Name: "🏡 Garden ✨", Description: "Outdoor jobs 🌻 " + family})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "🏡 GARDEN ✨"}); !isInvalid(err, "already have a recipe book called “🏡 GARDEN ✨”") {
+		t.Errorf("family duplicate with emoji: %v", err)
+	}
+	if err := f.svc.AddTask(f.ann, book, id); err != nil {
+		t.Fatal(err)
+	}
+	file, err := f.svc.ExportBook(f.ann, book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(file)
+	var back BookFile
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	back.Name = "🏡 Garden ✨ copy"
+	copyID, err := f.svc.ImportFile(f.carl, back)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := f.svc.GetBook(f.carl, copyID)
+	rs := f.recipes(copyID)
+	if b.Description != "Outdoor jobs 🌻 "+family || len(rs) != 1 || rs[0].Title != "🌱 Water the Plants 💧" || rs[0].Notes != in.Notes {
+		t.Errorf("imported %+v, %+v", b, rs)
+	}
+	if tk := f.task(*rs[0].TaskID); tk.Title != "🌱 Water the Plants 💧" || tk.Notes != in.Notes {
+		t.Errorf("imported task %q / %q", tk.Title, tk.Notes)
+	}
+}
+
+func TestNaturalLess(t *testing.T) {
+	want := []string{"bed", "Plant bed 2", "plant bed 02b", "Plant bed 10", "Plant bed 10 2", "plant BED 11", "🌱 Water"}
+	for i := range want {
+		for j := range want {
+			if got := NaturalLess(want[i], want[j]); got != (i < j) {
+				t.Errorf("NaturalLess(%q, %q) = %v", want[i], want[j], got)
+			}
+		}
 	}
 }

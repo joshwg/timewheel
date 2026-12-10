@@ -289,6 +289,9 @@ func (s *Service) CreateFor(u store.User, ownerID int64, in Input) (int64, error
 	if err := s.build(owner, in, &t); err != nil {
 		return 0, err
 	}
+	if err := s.checkTitle(owner, t.Title, 0); err != nil {
+		return 0, err
+	}
 	now := s.now()
 	if t.State, err = firstState(t, in.Paused, now); err != nil {
 		return 0, err
@@ -318,8 +321,15 @@ func (s *Service) Update(u store.User, id int64, in Input) error {
 	if t.OwnerID != editor.ID && t.FamilyID != nil {
 		in.Shared = true
 	}
+	old := t.Title
 	if err := s.build(editor, in, &t); err != nil {
 		return err
+	}
+	// A new title mustn't be taken (an old clash may stay).
+	if titleKey(t.Title) != titleKey(old) {
+		if err := s.checkTitle(editor, t.Title, t.ID); err != nil {
+			return err
+		}
 	}
 	now := s.now()
 	if t.State, err = firstState(t, in.Paused, now); err != nil {
@@ -679,71 +689,6 @@ func Status(t store.Task, now time.Time) string {
 		return "overdue"
 	}
 	return "upcoming"
-}
-
-// ---- finding tasks ----
-
-// Matches reports whether t's title contains q, case ignored ("" matches
-// everything).
-func Matches(t store.Task, q string) bool {
-	q = strings.TrimSpace(q)
-	return q == "" || strings.Contains(strings.ToLower(t.Title), strings.ToLower(q))
-}
-
-// Search narrows list (in display order) to the tasks whose title contains
-// q and, for upcoming ones, that come due in the timeframe (see Within).
-// A search ("" q shows everything) shows at most config.TaskSearchShown
-// of them unless all is set and q has at least
-// config.TaskSearchAllMinChars characters. It returns those shown and how
-// many matched in all.
-func Search(list []store.Task, q string, all bool, frame, tz string, now time.Time) ([]store.Task, int) {
-	var found []store.Task
-	for _, t := range list {
-		if Matches(t, q) && (Status(t, now) != "upcoming" || Within(t, frame, tz, now)) {
-			found = append(found, t)
-		}
-	}
-	total := len(found)
-	if strings.TrimSpace(q) != "" && !(all && CanSearchAll(q)) && total > config.TaskSearchShown {
-		found = found[:config.TaskSearchShown]
-	}
-	return found, total
-}
-
-// CanSearchAll reports whether q is long enough to show every match.
-func CanSearchAll(q string) bool {
-	return utf8.RuneCountInString(strings.TrimSpace(q)) >= config.TaskSearchAllMinChars
-}
-
-// Timeframes are the ranges the upcoming list can be narrowed to.
-var Timeframes = []struct{ Key, Label string }{
-	{"", "All"}, {"today", "Today"}, {"tomorrow", "Tomorrow"}, {"week", "Next 7 days"},
-}
-
-// Within reports whether t next comes due in the timeframe (a key of
-// Timeframes; "" is any time), by the calendar in tz: "today" is until
-// midnight, "tomorrow" the day after, "week" today and the six days after.
-func Within(t store.Task, frame, tz string, now time.Time) bool {
-	if frame == "" {
-		return true
-	}
-	if t.State.DueAt == nil {
-		return false
-	}
-	loc := loadLocation(tz)
-	local := now.In(loc)
-	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	from, to := midnight, midnight.AddDate(0, 0, 1)
-	switch frame {
-	case "today":
-	case "tomorrow":
-		from, to = to, midnight.AddDate(0, 0, 2)
-	case "week":
-		to = midnight.AddDate(0, 0, 7)
-	default:
-		return true
-	}
-	return !t.State.DueAt.Before(from) && t.State.DueAt.Before(to)
 }
 
 // FormatWhen writes t in zone tz: "Tue Dec 8, 9:00 AM", or with h24

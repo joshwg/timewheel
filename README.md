@@ -62,14 +62,32 @@ comes round.
 ## The Tasks page
 
 Due tasks come first, then upcoming ones, then paused and finished ones.
-Search by name and pick a timeframe for the upcoming ones. **Hide paused
-tasks** leaves paused tasks out and says how many it hid; the browser
+Search by name or notes and pick a timeframe for the upcoming ones. **Hide
+paused tasks** leaves paused tasks out and says how many it hid; the browser
 remembers the choice.
+
+To find a particular task, narrow the list by status (due now, upcoming,
+paused, finished), schedule (once, daily, weekly...), recipe book (or in
+none), and, in a family, whose it is (created by me, private, shared,
+assigned to me). **Sort by** orders each part by next due (the default),
+name (numbers in order: "Plant bed 2" before "Plant bed 10"), newest, or
+recently changed. The filters live in the page's address, so a filtered list
+can be bookmarked. In the app they're under **Filter and sort**.
+
+No two tasks you can see share a title (case ignored), so you can tell them
+apart. The task form warns as you type a title already in use, and Create
+or Save stays off until you change it. Titles, notes and book names may hold
+emoji. Importing a book whose recipe titles you already use numbers the new
+tasks ("Mow lawn 2").
 
 ## Recipe books
 
 A recipe book is a named set of tasks. Anyone can make one (**Recipe
-books**), and add copies of their tasks to it, each title once.
+books**), and add copies of their tasks to it, each title once. When a book
+already holds a task's title for a different task (say, a family member's
+private task of that name, or one since deleted), adding it asks first, then
+adds the copy numbered: "Mow lawn 2", "Mow lawn 3"... The task keeps its own
+name; only the book's copy is numbered.
 
 - A book belongs to its owner and their family, who can both change it. Book
   names are unique within a family.

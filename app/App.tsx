@@ -215,6 +215,8 @@ function Main() {
         screen = (
           <TaskListScreen
             api={api}
+            me={me?.user.id ?? 0}
+            inFamily={!!me?.family}
             reloadKey={reloadKey}
             banner={banner}
             onOpen={(id) => {

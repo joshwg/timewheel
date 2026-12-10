@@ -7,6 +7,7 @@ import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } 
 import type { Api, Book, TaskDetail } from '../api';
 import { relative, when } from '../format';
 import { dismissTask } from '../notifications';
+import { addToBookAsking } from '../bookAdd';
 import { useTheme } from '../theme';
 import { BookIcon, Button, Card, ErrorText, Field, Header, Hint, Label, statusColor } from '../ui';
 
@@ -228,7 +229,7 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
                           kind="ghost"
                           title={b.name}
                           busy={busy === `in${b.id}`}
-                          onPress={() => inBook(`in${b.id}`, () => api.addToBook(b.id, id))}
+                          onPress={() => inBook(`in${b.id}`, () => addToBookAsking(api, b.id, [id]))}
                           style={{ marginBottom: 6 }}
                         />
                       ))}

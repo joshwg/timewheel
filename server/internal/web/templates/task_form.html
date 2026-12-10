@@ -6,7 +6,9 @@
 <form method="post" action="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/tasks{{end}}" class="card task-form" id="task-form"
   {{- if and (not .Data.ID) .User}} data-remember="tw-new-task-{{.User.ID}}"{{if not .Err}} data-restore{{end}}{{end}}>
   {{if not .Data.ID}}{{with .Data.For}}<input type="hidden" name="for" value="{{.ID}}">{{end}}{{end}}
-  <label>Title <input name="title" value="{{$in.Title}}" maxlength="120" required autofocus placeholder="e.g. Change the furnace filter"></label>
+  <label>Title <input name="title" value="{{$in.Title}}" maxlength="120" required autofocus placeholder="e.g. Change the furnace filter"
+    data-taken="{{.Data.Taken}}"{{with .Data.Own}} data-own="{{.}}"{{end}} aria-describedby="title-taken"></label>
+  <p class="err-text title-taken" id="title-taken" data-title-taken hidden>There's already a task called “<span data-title></span>”. Give this one a different name.</p>
   <label>Notes <small class="hint">(optional, included in notifications)</small>
     <textarea name="notes" rows="3" maxlength="2000">{{$in.Notes}}</textarea></label>
 
@@ -82,7 +84,7 @@
 
   <label class="inline"><input type="checkbox" name="paused" value="1"{{if $in.Paused}} checked{{end}}> Paused (no notifications)</label>
   <div class="row">
-    <button>{{if .Data.ID}}Save{{else}}Create task{{end}}</button>
+    <button data-save-task>{{if .Data.ID}}Save{{else}}Create task{{end}}</button>
     <a class="button ghost" href="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/{{end}}">Cancel</a>
   </div>
   {{if .Data.ID}}<p class="hint">Saving restarts the current occurrence from the new schedule.</p>{{end}}

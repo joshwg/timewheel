@@ -61,9 +61,25 @@ func TestBookNamesAndRecipesAreUnique(t *testing.T) {
 	if err := f.svc.AddTask(f.ann, book, tid); !isInvalid(err, "already in the recipe book “Pool care”") {
 		t.Errorf("same task twice: err = %v", err)
 	}
-	other, _ := f.svc.Create(f.ann, daily("skim POOL"))
-	if err := f.svc.AddTask(f.ann, book, other); !isInvalid(err, "already in") {
+	// Bob's private task of that title (Ann can't see it) can go in, as
+	// "skim POOL 2", once he agrees.
+	other, err := f.svc.Create(f.bob, daily("skim POOL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clash *TitlesTakenError
+	if err := f.svc.AddTask(f.bob, book, other); !errors.As(err, &clash) || len(clash.Renamed) != 1 ||
+		clash.Renamed[0].AsNew != "skim POOL 2" || len(f.recipes(book)) != 1 {
 		t.Errorf("same title twice: err = %v", err)
+	}
+	if n, err := f.svc.AddTasks(f.bob, book, []int64{other}, true); err != nil || n != 1 {
+		t.Errorf("renumbered: %d, %v", n, err)
+	}
+	if rs := f.recipes(book); len(rs) != 2 || rs[1].Title != "skim POOL 2" || *rs[1].TaskID != other {
+		t.Errorf("recipes after renumbering: %+v", rs)
+	}
+	if got := f.task(other).Title; got != "skim POOL" {
+		t.Errorf("the task itself was renamed to %q", got)
 	}
 	// Renaming onto another of the family's books is refused too.
 	second := f.bookWith(f.bob, BookInput{Name: "Garden"})

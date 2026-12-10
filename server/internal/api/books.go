@@ -159,11 +159,23 @@ func (a *API) deleteBook(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// addRecipe adds a task (task_id) or several (task_ids) to a book.
+// RenamedJSON is a task whose title the book already holds for another
+// task, and the title its copy would get.
+type RenamedJSON struct {
+	TaskID int64  `json:"task_id"`
+	Title  string `json:"title"`
+	AsNew  string `json:"as_new"`
+}
+
+// addRecipe adds a task (task_id) or several (task_ids) to a book. When
+// the book already holds one's title for another task it answers 409
+// with "renamed", the numbered titles their copies would get; sent again
+// with renumber set, it adds them so.
 func (a *API) addRecipe(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		TaskID  int64   `json:"task_id"`
-		TaskIDs []int64 `json:"task_ids"`
+		TaskID   int64   `json:"task_id"`
+		TaskIDs  []int64 `json:"task_ids"`
+		Renumber bool    `json:"renumber"`
 	}
 	if !read(w, r, &in) {
 		return
@@ -172,7 +184,17 @@ func (a *API) addRecipe(w http.ResponseWriter, r *http.Request) {
 		in.TaskIDs = append(in.TaskIDs, in.TaskID)
 	}
 	u := from(r).User
-	if _, err := a.Tasks.AddTasks(u, pathID(r), in.TaskIDs); err != nil {
+	_, err := a.Tasks.AddTasks(u, pathID(r), in.TaskIDs, in.Renumber)
+	var clash *tasks.TitlesTakenError
+	if errors.As(err, &clash) {
+		renamed := make([]RenamedJSON, len(clash.Renamed))
+		for i, x := range clash.Renamed {
+			renamed[i] = RenamedJSON{TaskID: x.TaskID, Title: x.Title, AsNew: x.AsNew}
+		}
+		writeJSON(w, http.StatusConflict, map[string]any{"error": upperFirst(clash.Error()), "renamed": renamed})
+		return
+	}
+	if err != nil {
 		a.bookError(w, err)
 		return
 	}

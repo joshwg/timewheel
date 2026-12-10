@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -199,7 +200,7 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 	if edit != nil {
 		d.Edit, d.Unsaved = *edit, true
 	}
-	inBook := map[string]bool{}
+	inBook := map[int64]bool{} // tasks the book holds
 	for _, rc := range rs {
 		row := recipeRow{R: rc, Schedule: tasks.DescribeRecipe(rc, u.Clock24), TaskID: tasks.RecipeTask(u, rc)}
 		if d.CanEdit {
@@ -211,7 +212,9 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 			}
 		}
 		d.Recipes = append(d.Recipes, row)
-		inBook[strings.ToLower(rc.Title)] = true
+		if rc.TaskID != nil {
+			inBook[*rc.TaskID] = true
+		}
 	}
 	if d.CanEdit {
 		// The tasks to add: the owner's when an administrator acts for them.
@@ -228,7 +231,7 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 			return
 		}
 		for _, t := range all {
-			if !inBook[strings.ToLower(t.Title)] {
+			if !inBook[t.ID] {
 				d.Tasks = append(d.Tasks, t)
 			}
 		}
@@ -251,9 +254,12 @@ func (s *Server) bookAct(w http.ResponseWriter, r *http.Request, msg string, edi
 	}
 	err := fn(currentUser(r), b)
 	var inv *tasks.InvalidError
+	var clash *tasks.TitlesTakenError
 	switch {
 	case err == nil:
 		redirect(w, r, fmt.Sprintf("/books/%d", b.ID), msg)
+	case errors.As(err, &clash):
+		s.renderBook(w, withDialog(r, renumberDialog(r, clash, fmt.Sprintf("/books/%d", b.ID))), http.StatusConflict, b, edit, "")
 	case errors.As(err, &inv):
 		s.renderBook(w, r, http.StatusBadRequest, b, edit, sentence(inv.Msg))
 	case errors.Is(err, tasks.ErrBookForbidden), errors.Is(err, tasks.ErrForbidden):
@@ -299,6 +305,31 @@ func (s *Server) deleteBook(w http.ResponseWriter, r *http.Request) {
 	redirect(w, r, "/books", "deleted")
 }
 
+// renumberDialog asks whether to add tasks whose titles the book already
+// holds with numbered titles: it posts the form r had again, with
+// renumber set. cancel is the page to go back to.
+func renumberDialog(r *http.Request, clash *tasks.TitlesTakenError, cancel string) *confirmDialog {
+	d := &confirmDialog{Message: upperFirst(clash.Error()), Confirm: "Add with the new names", Action: r.URL.Path, Cancel: cancel}
+	if len(clash.Renamed) == 1 {
+		d.Confirm = "Add as “" + clash.Renamed[0].AsNew + "”"
+	}
+	names := make([]string, 0, len(r.PostForm))
+	for name := range r.PostForm {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if name == "renumber" {
+			continue
+		}
+		for _, v := range r.PostForm[name] {
+			d.Fields = append(d.Fields, param{name, v})
+		}
+	}
+	d.Fields = append(d.Fields, param{"renumber", "1"})
+	return d
+}
+
 // addRecipe copies the ticked tasks into the book, from the book's page.
 func (s *Server) addRecipe(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
@@ -309,7 +340,7 @@ func (s *Server) addRecipe(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.bookAct(w, r, "added", nil, func(u store.User, b store.Book) error {
-		_, err := s.cfg.Tasks.AddTasks(u, b.ID, ids)
+		_, err := s.cfg.Tasks.AddTasks(u, b.ID, ids, r.PostFormValue("renumber") == "1")
 		return err
 	})
 }
@@ -322,11 +353,14 @@ func (s *Server) addTaskToBook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bookID, _ := strconv.ParseInt(r.PostFormValue("book"), 10, 64)
-	err := s.cfg.Tasks.AddTask(currentUser(r), bookID, t.ID)
+	_, err := s.cfg.Tasks.AddTasks(currentUser(r), bookID, []int64{t.ID}, r.PostFormValue("renumber") == "1")
 	var inv *tasks.InvalidError
+	var clash *tasks.TitlesTakenError
 	switch {
 	case err == nil:
 		redirect(w, r, fmt.Sprintf("/tasks/%d", t.ID), "added")
+	case errors.As(err, &clash):
+		s.renderTask(w, withDialog(r, renumberDialog(r, clash, fmt.Sprintf("/tasks/%d", t.ID))), http.StatusConflict, t, "")
 	case errors.As(err, &inv):
 		s.taskProblem(w, r, t.ID, http.StatusConflict, inv.Msg)
 	case errors.Is(err, store.ErrNotFound):

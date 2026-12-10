@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -738,7 +739,7 @@ func TestFamilyOfTwo(t *testing.T) {
 	if b := home(bob, "/?q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
 		t.Fatalf("bob searching water:\n%s", b)
 	}
-	if b := home(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task has “zzz” in its name") {
+	if b := home(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task matches") {
 		t.Fatalf("search with no match:\n%s", b)
 	}
 	// Timeframes: the plants are tomorrow.
@@ -864,8 +865,24 @@ func TestSearchPage(t *testing.T) {
 	if p := get("/"); count(p) != 12 || strings.Contains(p, "search-count") {
 		t.Fatalf("no search: %d rows", count(p))
 	}
-	if p := get("/?q=zzz"); !strings.Contains(p, "No task has “zzz” in its name.") || !strings.Contains(p, "data-live-results") {
+	if p := get("/?q=zzz"); !strings.Contains(p, "No task matches “zzz”.") || !strings.Contains(p, "data-live-results") {
 		t.Fatalf("no match:\n%s", p)
+	}
+	// Filters and sort orders: kept in the timeframe links, shown in the lists.
+	p = get("/?sort=name&repeat=daily&q=plant&all=1")
+	if count(p) != 12 || !strings.Contains(p, `<option value="name" selected>Name</option>`) ||
+		!strings.Contains(p, `<option value="daily" selected>Daily</option>`) ||
+		!strings.Contains(p, `href="/?q=plant&amp;repeat=daily&amp;sort=name&amp;when=today"`) {
+		t.Fatalf("filtered and sorted:\n%s", p)
+	}
+	if i, j := strings.Index(p, ">Plant bed 10<"), strings.Index(p, ">Plant bed 2<"); i < 0 || j < 0 || i < j { // numbers by value: 2 before 10
+		t.Fatalf("not sorted by name: %d, %d", i, j)
+	}
+	if p := get("/?repeat=weekly"); count(p) != 0 || !strings.Contains(p, "No task matches with these filters.") {
+		t.Fatalf("no weekly tasks:\n%s", p)
+	}
+	if p := get("/?status=bogus&sort=bogus"); count(p) != 12 || strings.Contains(p, "search-count") {
+		t.Fatalf("unknown filters are ignored: %d rows", count(p))
 	}
 }
 
@@ -1153,5 +1170,159 @@ func TestHidePausedTasks(t *testing.T) {
 	}
 	if b := get("/"); !strings.Contains(b, "Polish silver") {
 		t.Fatalf("showing isn't remembered:\n%s", b)
+	}
+}
+
+// TestTitlesAndEmoji: emoji in task titles, notes, book names and
+// descriptions go through the website and the API unchanged; a title
+// already in use is refused with a warning; adding a task to a book that
+// holds its title for another task asks to number the copy.
+func TestTitlesAndEmoji(t *testing.T) {
+	e := newEnv(t)
+	ann, bob := e.browser("ann"), e.browser("bob")
+	post := func(c *http.Client, path string, v url.Values) (*http.Response, string) {
+		t.Helper()
+		res, err := c.PostForm(e.srv.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+	get := func(c *http.Client, path string) string {
+		t.Helper()
+		res, err := c.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("GET %s: %s", path, res.Status)
+		}
+		return string(b)
+	}
+	water, notes := "🌱 Water the plants 💧", "Use the 🚿 can 👨‍👩‍👧 👍🏽"
+	task := url.Values{"title": {water}, "notes": {notes}, "repeat": {"daily"}, "time": {"09:00"},
+		"timezone": {"America/Denver"}, "reminder_hours": {"24"}, "shared": {"1"}}
+	res, body := post(ann, "/tasks", task)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create: %s %s", res.Status, body)
+	}
+	taskPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	if page := get(ann, taskPath); !strings.Contains(page, water) || !strings.Contains(page, notes) {
+		t.Fatalf("task page lacks the emoji:\n%s", page)
+	}
+	if page := get(ann, "/?q="+url.QueryEscape("💧")); !strings.Contains(page, water) {
+		t.Fatalf("search by emoji found nothing")
+	}
+
+	// Bob sees Ann's shared task: its title, in any case, is taken for him.
+	if form := get(bob, "/tasks/new"); !strings.Contains(form, `data-taken="[&#34;🌱 water the plants 💧&#34;]"`) ||
+		!strings.Contains(form, "data-title-taken hidden") || !strings.Contains(form, "<button data-save-task>Create task</button>") {
+		t.Fatalf("new-task form lacks the taken titles:\n%s", form)
+	}
+	task.Set("title", "🌱 WATER the plants 💧")
+	if res, body = post(bob, "/tasks", task); res.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(body, "There&#39;s already a task called “🌱 WATER the plants 💧”: give this one a different name.") {
+		t.Fatalf("taken title: %s %s", res.Status, body)
+	}
+	// Editing keeps its own title, which the form doesn't count as taken.
+	if form := get(ann, taskPath+"/edit"); !strings.Contains(form, `data-taken="[]"`) || !strings.Contains(form, `data-own="🌱 water the plants 💧"`) {
+		t.Fatalf("edit form:\n%s", form)
+	}
+	task.Set("title", water)
+	if res, body = post(ann, taskPath, task); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save under its own title: %s %s", res.Status, body)
+	}
+
+	// A book with emoji, holding the task.
+	res, body = post(ann, "/books", url.Values{"name": {"🏡 Garden ✨"}, "description": {"Outdoor jobs 🌻"}})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create book: %s %s", res.Status, body)
+	}
+	bookPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	bookID := strings.TrimPrefix(bookPath, "/books/")
+	if res, body = post(ann, taskPath+"/book", url.Values{"book": {bookID}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add: %s %s", res.Status, body)
+	}
+	if page := get(ann, bookPath); !strings.Contains(page, "🏡 Garden ✨") || !strings.Contains(page, "Outdoor jobs 🌻") ||
+		!strings.Contains(page, `">`+water+`</a>`) {
+		t.Fatalf("book page:\n%s", page)
+	}
+
+	// The task goes; its recipe stays. A new task by that title is another
+	// task: adding it asks to number its copy, and adds nothing yet.
+	if res, body = post(ann, taskPath+"/delete", nil); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("delete: %s %s", res.Status, body)
+	}
+	task.Set("title", water)
+	res, body = post(ann, "/tasks", task)
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create again: %s %s", res.Status, body)
+	}
+	again := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	res, body = post(ann, again+"/book", url.Values{"book": {bookID}})
+	if res.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, `<dialog class="confirm" data-modal open`) ||
+		!strings.Contains(body, "The recipe book “🏡 Garden ✨” already has a task called “"+water+"”. Add this one as “"+water+" 2”?") ||
+		!strings.Contains(body, `<button autofocus>Add as “`+water+` 2”</button>`) ||
+		!strings.Contains(body, `<input type="hidden" name="book" value="`+bookID+`"><input type="hidden" name="renumber" value="1">`) ||
+		!strings.Contains(body, `href="`+again+`" data-dialog-cancel>Cancel</a>`) {
+		t.Fatalf("clash: %s %s", res.Status, body)
+	}
+	if res, body = post(ann, again+"/book", url.Values{"book": {bookID}, "renumber": {"1"}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add numbered: %s %s", res.Status, body)
+	}
+	if page := get(ann, bookPath); !strings.Contains(page, `">`+water+` 2</a>`) {
+		t.Fatalf("book lacks the numbered copy:\n%s", page)
+	}
+	if page := get(ann, again); !strings.Contains(page, "<h1>"+water) {
+		t.Fatalf("the task itself was renamed:\n%s", page)
+	}
+
+	// The same through the API, from the book's page (a tick list).
+	tok := e.appLogin("ann")
+	var created struct{ Task api.TaskJSON }
+	in := tasks.Input{Title: water, Notes: notes, Repeat: "daily", Time: "09:00", Shared: true}
+	var refused struct{ Error string }
+	if code := e.call("POST", "/api/v1/tasks", tok, in, &refused); code != 422 || !strings.Contains(refused.Error, "“"+water+"”") {
+		t.Fatalf("API taken title: %d %+v", code, refused)
+	}
+	in.Title = "🧹 Sweep"
+	if code := e.call("POST", "/api/v1/tasks", tok, in, &created); code != 201 || created.Task.Title != "🧹 Sweep" || created.Task.Notes != notes {
+		t.Fatalf("API create: %d %+v", code, created.Task)
+	}
+	if code := e.call("DELETE", "/api/v1/tasks/"+again[len("/tasks/"):], tok, nil, nil); code != 204 {
+		t.Fatalf("API delete: %d", code)
+	}
+	in.Title = water + " 2"
+	var second struct{ Task api.TaskJSON }
+	if code := e.call("POST", "/api/v1/tasks", tok, in, &second); code != 201 {
+		t.Fatalf("API create %q: %d", in.Title, code)
+	}
+	ids := []int64{created.Task.ID, second.Task.ID}
+	var clash struct {
+		Error   string
+		Renamed []api.RenamedJSON
+	}
+	if code := e.call("POST", "/api/v1/books/"+bookID+"/recipes", tok, map[string]any{"task_ids": ids}, &clash); code != 409 ||
+		len(clash.Renamed) != 1 || clash.Renamed[0].AsNew != water+" 2 2" || // its own number stays: "Week 2" isn't "Week 3" clash.Renamed[0].TaskID != second.Task.ID ||
+		!strings.HasPrefix(clash.Error, "The recipe book “🏡 Garden ✨”") {
+		t.Fatalf("API clash: %d %+v", code, clash)
+	}
+	var book struct{ Book api.BookJSON }
+	if code := e.call("POST", "/api/v1/books/"+bookID+"/recipes", tok, map[string]any{"task_ids": ids, "renumber": true}, &book); code != 200 {
+		t.Fatalf("API add numbered: %d", code)
+	}
+	var titles []string
+	for _, r := range book.Book.Recipes {
+		titles = append(titles, r.Title)
+	}
+	sort.Strings(titles)
+	if got, want := strings.Join(titles, " | "), strings.Join([]string{water, water + " 2", water + " 2 2", "🧹 Sweep"}, " | "); got != want {
+		t.Fatalf("API recipes: %s, want %s", got, want)
+	}
+	if book.Book.Name != "🏡 Garden ✨" || book.Book.Description != "Outdoor jobs 🌻" {
+		t.Fatalf("API book: %+v", book.Book)
 	}
 }

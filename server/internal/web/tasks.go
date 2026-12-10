@@ -1,10 +1,12 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,8 +19,8 @@ import (
 // ---- home: the task list ----
 
 type homeData struct {
-	// Books are the user's recipe books, to drag tasks onto; InBooks the
-	// books that hold each task.
+	// Books are the user's recipe books, to drag tasks onto and filter by;
+	// InBooks the books that hold each task.
 	Books   []store.Book
 	InBooks map[int64][]store.BookLink
 	// HidePaused leaves paused tasks out (the "Hide paused tasks" box,
@@ -28,9 +30,11 @@ type homeData struct {
 	Due          []store.Task // announced or overdue
 	Upcoming     []store.Task
 	Inactive     []store.Task // paused or finished
-	Q            string       // the search: titles containing it
-	When         string       // the upcoming list's timeframe (tasks.Timeframes)
+	F            tasks.Filter // the search, filters and sort order
+	Params       []param      // F as form fields, for other forms on the page
 	Frames       []frameLink
+	Opts         filterOptions
+	InFamily     bool // the Who filter matters
 	Any          bool // the user has tasks at all, before searching
 	// A search shows a few matches at first: Shown of Total.
 	Shown, Total int
@@ -42,10 +46,52 @@ type homeData struct {
 	TodayMore bool
 }
 
+// filterOptions are the choices of the Tasks page's filter lists.
+type filterOptions struct{ Statuses, Repeats, Whos, Sorts []tasks.Option }
+
+// param is one form field.
+type param struct{ Name, Value string }
+
 // frameLink is one of the upcoming list's timeframe buttons.
 type frameLink struct {
 	Label, URL string
 	On         bool
+}
+
+// readFilter reads the Tasks page's search, filters and sort order from
+// the address; anything unknown is the default.
+func readFilter(r *http.Request) tasks.Filter {
+	q := r.URL.Query()
+	f := tasks.Filter{Q: strings.TrimSpace(q.Get("q")), All: q.Get("all") == "1",
+		Frame: tasks.OptionKey(tasks.Timeframes, q.Get("when")), Status: tasks.OptionKey(tasks.Statuses, q.Get("status")),
+		Repeat: tasks.OptionKey(tasks.Repeats, q.Get("repeat")), Who: tasks.OptionKey(tasks.Whos, q.Get("who")),
+		Sort: tasks.OptionKey(tasks.Sorts, q.Get("sort"))}
+	if book, err := strconv.ParseInt(q.Get("book"), 10, 64); err == nil && (book > 0 || book == tasks.NoBook) {
+		f.Book = book
+	}
+	return f
+}
+
+// filterValues writes f (all but All) as address values.
+func filterValues(f tasks.Filter) url.Values {
+	v := url.Values{}
+	for _, kv := range [][2]string{{"q", f.Q}, {"when", f.Frame}, {"status", f.Status}, {"repeat", f.Repeat}, {"who", f.Who}, {"sort", f.Sort}} {
+		if kv[1] != "" {
+			v.Set(kv[0], kv[1])
+		}
+	}
+	if f.Book != 0 {
+		v.Set("book", strconv.FormatInt(f.Book, 10))
+	}
+	return v
+}
+
+// homeLink is the Tasks page's address for v.
+func homeLink(v url.Values) string {
+	if len(v) == 0 {
+		return "/"
+	}
+	return "/?" + v.Encode()
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
@@ -60,9 +106,10 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		s.serverError(w, err)
 		return
 	}
-	d := homeData{Q: strings.TrimSpace(r.URL.Query().Get("q")), When: r.URL.Query().Get("when"), Any: len(list) > 0,
-		MinChars: config.TaskSearchAllMinChars, HidePaused: hidePaused(w, r)}
-	if d.HidePaused {
+	f := readFilter(r)
+	d := homeData{F: f, Any: len(list) > 0, InFamily: u.FamilyID != nil, MinChars: config.TaskSearchAllMinChars,
+		HidePaused: hidePaused(w, r), Opts: filterOptions{tasks.Statuses, tasks.Repeats, tasks.Whos, tasks.Sorts}}
+	if d.HidePaused && f.Status != "paused" { // asking for paused ones shows them
 		kept := list[:0:0]
 		for _, t := range list {
 			if t.State.Paused {
@@ -73,19 +120,18 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		}
 		list = kept
 	}
-	for _, f := range tasks.Timeframes {
-		v := url.Values{}
-		if d.Q != "" {
-			v.Set("q", d.Q)
+	values := filterValues(f)
+	for name, vs := range values {
+		d.Params = append(d.Params, param{name, vs[0]})
+	}
+	sort.Slice(d.Params, func(i, j int) bool { return d.Params[i].Name < d.Params[j].Name })
+	for _, fr := range tasks.Timeframes {
+		v := filterValues(f)
+		v.Del("when")
+		if fr.Key != "" {
+			v.Set("when", fr.Key)
 		}
-		if f.Key != "" {
-			v.Set("when", f.Key)
-		}
-		link := "/"
-		if len(v) > 0 {
-			link += "?" + v.Encode()
-		}
-		d.Frames = append(d.Frames, frameLink{Label: f.Label, URL: link, On: f.Key == d.When})
+		d.Frames = append(d.Frames, frameLink{Label: fr.Label, URL: homeLink(v), On: fr.Key == f.Frame})
 	}
 	now := time.Now()
 	today, more, err := s.cfg.Tasks.Activity(u, tasks.ActivityQuery{Today: true, Limit: config.ActivityTodayShown})
@@ -94,17 +140,8 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	d.Today, d.TodayMore = activityRows(today), more
-	shown, total := tasks.Search(list, d.Q, r.URL.Query().Get("all") == "1", d.When, u.Timezone, now)
-	d.Shown, d.Total = len(shown), total
-	if d.Shown < d.Total && tasks.CanSearchAll(d.Q) {
-		v := url.Values{"q": {d.Q}, "all": {"1"}}
-		if d.When != "" {
-			v.Set("when", d.When)
-		}
-		d.AllURL = "/?" + v.Encode()
-	}
-	ids := make([]int64, len(shown))
-	for i, t := range shown {
+	ids := make([]int64, len(list))
+	for i, t := range list {
 		ids[i] = t.ID
 	}
 	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, ids); err != nil {
@@ -114,6 +151,13 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 	if d.Books, err = s.cfg.Store.Books(u, "", false, config.BookSearchResults); err != nil {
 		s.serverError(w, err)
 		return
+	}
+	shown, total := tasks.Search(u, list, f, d.InBooks, now)
+	d.Shown, d.Total = len(shown), total
+	if d.Shown < d.Total && tasks.CanSearchAll(f.Q) {
+		v := filterValues(f)
+		v.Set("all", "1")
+		d.AllURL = homeLink(v)
 	}
 	for _, t := range shown {
 		switch tasks.Status(t, now) {
@@ -228,6 +272,9 @@ type formData struct {
 	// For is the user an administrator is making or editing the task for;
 	// nil when it is the user's own (or their family's).
 	For *store.User
+	// Taken is a JSON list of the titles (lower case) of the other tasks
+	// the owner sees; Own the task's saved title, which may stay.
+	Taken, Own string
 }
 
 func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, d formData, errMsg string) {
@@ -241,6 +288,25 @@ func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, 
 		if d.Members, err = s.cfg.Store.FamilyMembers(*u.FamilyID); err != nil {
 			s.serverError(w, err)
 			return
+		}
+	}
+	// The titles in use, for the page to warn of a clash as one types (the
+	// task's own saved title may stay, even if it clashes).
+	taken, err := s.cfg.Tasks.TakenTitles(u, d.ID)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	keys := make([]string, 0, len(taken))
+	for k := range taken {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	b, _ := json.Marshal(keys)
+	d.Taken = string(b)
+	if d.ID != 0 {
+		if t, err := s.cfg.Store.Task(d.ID); err == nil {
+			d.Own = strings.ToLower(strings.TrimSpace(t.Title))
 		}
 	}
 	title := "New task"
@@ -351,7 +417,7 @@ func (s *Server) formError(w http.ResponseWriter, r *http.Request, d formData, e
 	if !errors.As(err, &inv) {
 		return false
 	}
-	s.renderForm(w, r, http.StatusBadRequest, d, inv.Msg)
+	s.renderForm(w, r, http.StatusBadRequest, d, sentence(inv.Msg))
 	return true
 }
 

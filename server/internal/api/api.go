@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
@@ -108,11 +110,13 @@ func (a *API) device(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// upperFirst capitalizes s's first letter (a leading quote stays).
 func upperFirst(s string) string {
-	if s == "" {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return string(unicode.ToUpper(r)) + s[n:]
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -219,7 +223,9 @@ type TaskJSON struct {
 	OwnerName     string     `json:"owner_name"`
 	CanDelete     bool       `json:"can_delete"`
 	// CanPostpone: the current occurrence can be put off until tomorrow.
-	CanPostpone bool `json:"can_postpone"`
+	CanPostpone bool      `json:"can_postpone"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"` // any change, done or skipped included
 	// Books are the recipe books u can see that hold the task.
 	Books []TaskBookJSON `json:"books"`
 	Input tasks.Input    `json:"input"`
@@ -243,7 +249,7 @@ func taskJSON(u store.User, t store.Task, now time.Time, links []store.BookLink)
 	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(u.Clock24), Status: tasks.Status(t, now),
 		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
 		Shared: t.FamilyID != nil, FamilyName: t.FamilyName, AssigneeID: t.AssigneeID, AssigneeName: t.AssigneeName,
-		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), CanPostpone: postpone, Books: books, Input: tasks.InputFor(t)}
+		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), CanPostpone: postpone, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Books: books, Input: tasks.InputFor(t)}
 }
 
 // EventJSON is one line of a task's history.

@@ -42,6 +42,16 @@
   {{with .Msg}}<p class="msg" role="status">{{.}}</p>{{end}}
   {{with .Err}}<p class="err" role="alert">{{.}}</p>{{end}}
   {{template "content" .}}
+  {{with .Dialog}}
+  <dialog class="confirm" data-modal open aria-labelledby="confirm-msg">
+    <p id="confirm-msg">{{.Message}}</p>
+    <form method="post" action="{{.Action}}" class="row">
+      {{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+      <button autofocus>{{.Confirm}}</button>
+      <a class="button ghost" href="{{.Cancel}}" data-dialog-cancel>Cancel</a>
+    </form>
+  </dialog>
+  {{end}}
 </main>
 <footer><a href="/privacy">Privacy</a></footer>
 </body>

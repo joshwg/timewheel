@@ -188,6 +188,11 @@ tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 /* ---- recipe books ---- */
 .search { margin: 0 0 18px; }
 .search input { flex: 1; max-width: 420px; }
+.search > .row:first-child { margin-top: 0; }
+.search .filters { gap: 6px 8px; align-items: center; margin-top: 8px; }
+.search .filters select { width: auto; padding: 4px 8px; font-size: 0.92rem; }
+.search .filters .sort { margin: 0 0 0 auto; color: var(--muted); font-size: 0.92rem; }
+@media (max-width: 640px) { .search .filters .sort { margin-left: 0; } }
 .books { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 6px; }
 .books > li { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; box-shadow: var(--shadow); }
 .books summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; list-style: none; }
@@ -268,3 +273,12 @@ li.task.dragging { opacity: 0.5; }
 /* ---- hide paused tasks ---- */
 .hide-paused { margin: -4px 0 10px; }
 .hide-paused label { margin: 0; color: var(--muted); }
+.search .filters .sort select { display: inline-block; width: auto; margin: 0; }
+
+/* ---- task titles and confirm dialogs ---- */
+.title-taken { margin: -6px 0 12px; font-size: 0.92rem; }
+dialog.confirm { max-width: 460px; padding: 20px 22px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--fg); box-shadow: var(--shadow); }
+dialog.confirm::backdrop { background: rgba(17, 22, 24, 0.45); }
+dialog.confirm p { margin: 0 0 6px; }
+dialog.confirm .row { justify-content: flex-end; }

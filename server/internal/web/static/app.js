@@ -13,6 +13,8 @@
 //  - forms with data-pick (tick lists) filter as you type, and enable
 //    their button once something is ticked
 //  - on the Tasks page, a task can be dragged onto a recipe book
+//  - a page's confirm dialog shows as a modal
+//  - the task form warns of a title already in use, and won't save it
 (function () {
   "use strict";
 
@@ -203,7 +205,8 @@
   }
 
   // ---- live search ----
-  // A form with data-live-search searches a moment after typing stops: it
+  // A form with data-live-search searches a moment after typing stops, or
+  // at once when one of its lists (filters, sort order) changes: it
   // fetches the page the form would load and swaps in that page's
   // [data-live-results] part, keeping the address bar in step. Anything
   // unexpected (signed out, an error) falls back to loading the page.
@@ -214,15 +217,20 @@
     if (!input || !results || !window.fetch || !window.DOMParser) return;
     let timer = null;
     let seq = 0;
-    let last = input.value.trim();
+    // query is the form as an address query, leaving out empty fields.
+    const query = function () {
+      const params = new URLSearchParams();
+      new FormData(search).forEach(function (v, k) {
+        if (String(v).trim() !== "") params.append(k, String(v).trim());
+      });
+      return params.toString();
+    };
+    let last = query();
     const run = function () {
-      const q = input.value.trim();
-      if (q === last) return;
-      last = q;
-      const params = new URLSearchParams(new FormData(search));
-      if (q === "") params.delete("q");
-      const query = params.toString();
-      const url = search.getAttribute("action") + (query ? "?" + query : "");
+      const qs = query();
+      if (qs === last) return;
+      last = qs;
+      const url = search.getAttribute("action") + (qs ? "?" + qs : "");
       const mine = ++seq;
       fetch(url, { credentials: "same-origin", headers: { Accept: "text/html" } })
         .then(function (res) {
@@ -238,7 +246,7 @@
           }
           results.innerHTML = fresh.innerHTML;
           history.replaceState(null, "", url);
-          if (clear) clear.hidden = q === "";
+          if (clear) clear.hidden = qs === "";
         })
         .catch(function () {
           if (mine === seq) window.location.href = url;
@@ -247,6 +255,11 @@
     input.addEventListener("input", function () {
       clearTimeout(timer);
       timer = setTimeout(run, 350);
+    });
+    search.addEventListener("change", function (e) {
+      if (e.target.tagName !== "SELECT") return;
+      clearTimeout(timer);
+      run();
     });
     search.addEventListener("submit", function (e) {
       e.preventDefault();
@@ -367,6 +380,45 @@
     }, 5 * 60 * 1000);
   }
 
+  // ---- confirm dialogs ----
+  // A page can come with a question (a <dialog data-modal open>): show it
+  // as a modal, where Escape or Cancel goes back to the page it names.
+  document.querySelectorAll("dialog[data-modal][open]").forEach(function (dlg) {
+    if (typeof dlg.showModal !== "function") return; // shown in place
+    dlg.close();
+    dlg.showModal();
+    const cancel = dlg.querySelector("[data-dialog-cancel]");
+    dlg.addEventListener("cancel", function () {
+      if (cancel) window.location.href = cancel.href;
+    });
+  });
+
+  // ---- task titles ----
+  // The task form's title box knows the titles already in use
+  // (data-taken, lower case): a taken one shows why it can't be used and
+  // turns off the save button.
+  const titleBox = document.querySelector("input[data-taken]");
+  if (titleBox) {
+    let taken = [];
+    try { taken = JSON.parse(titleBox.dataset.taken) || []; } catch (_) { taken = []; }
+    const warn = document.querySelector("[data-title-taken]");
+    const save = titleBox.form && titleBox.form.querySelector("[data-save-task]");
+    const check = function () {
+      const title = titleBox.value.trim();
+      const key = title.toLowerCase();
+      const clash = title !== "" && key !== (titleBox.dataset.own || "") && taken.indexOf(key) >= 0;
+      if (warn) {
+        warn.hidden = !clash;
+        const name = warn.querySelector("[data-title]");
+        if (name) name.textContent = title;
+      }
+      if (save) save.disabled = clash;
+      titleBox.setAttribute("aria-invalid", clash ? "true" : "false");
+    };
+    titleBox.addEventListener("input", check);
+    check();
+  }
+
   // ---- hide paused tasks ----
   // The box applies at once: it remembers the choice (the cookie the
   // server reads) and refreshes the list, or loads the page without live
@@ -454,8 +506,12 @@
       const name = book.dataset.name;
       const body = new URLSearchParams({ book: book.dataset.book });
       say("Adding “" + title + "” to " + name + "…");
-      fetch("/tasks/" + dragged.dataset.task + "/book", { method: "POST", body: body, credentials: "same-origin", redirect: "manual" })
-        .then(function (res) {
+      const task = dragged.dataset.task;
+      const send = function () {
+        return fetch("/tasks/" + task + "/book", { method: "POST", body: body, credentials: "same-origin", redirect: "manual" })
+          .then(answer);
+      };
+      const answer = function (res) {
           // Success is a redirect back to the task; a problem is a message.
           if (res.type === "opaqueredirect" || res.ok) {
             say("Added “" + title + "” to " + name + ".");
@@ -463,13 +519,25 @@
             else window.location.reload();
             return null;
           }
-          // The page comes back with what went wrong in its error banner.
+          // The page comes back with what went wrong in its error banner,
+          // or a question: add it with a numbered title?
           return res.text().then(function (html) {
-            const err = new DOMParser().parseFromString(html, "text/html").querySelector("main .err");
+            const doc = new DOMParser().parseFromString(html, "text/html");
+            const ask = doc.querySelector("dialog[data-modal] #confirm-msg");
+            if (ask) {
+              if (!window.confirm(ask.textContent.trim())) {
+                say("");
+                return null;
+              }
+              body.set("renumber", "1");
+              return send();
+            }
+            const err = doc.querySelector("main .err");
             say(err ? err.textContent.trim() : "Couldn't add it.", true);
+            return null;
           });
-        })
-        .catch(function () { say("Couldn't reach the server.", true); });
+      };
+      send().catch(function () { say("Couldn't reach the server.", true); });
     });
   }
 

@@ -408,6 +408,23 @@ type page struct {
 	Err   string      // an error message
 	Now   time.Time
 	Data  any // the page's own data
+	// Dialog, when set, asks the user to confirm a change (see withDialog).
+	Dialog *confirmDialog
+}
+
+// confirmDialog asks the user whether to go ahead with a change, by
+// posting Fields to Action; Cancel is where "Cancel" goes.
+type confirmDialog struct {
+	Message, Confirm string
+	Action, Cancel   string
+	Fields           []param
+}
+
+type dialogKey struct{}
+
+// withDialog has the page rendered for r ask d.
+func withDialog(r *http.Request, d *confirmDialog) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), dialogKey{}, d))
 }
 
 // messages are the success messages a redirect can ask for with ?msg=,
@@ -447,6 +464,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 		p.Msg = messages[r.URL.Query().Get("msg")]
 	}
 	p.Now = time.Now()
+	if d, ok := r.Context().Value(dialogKey{}).(*confirmDialog); ok && p.Dialog == nil {
+		p.Dialog = d
+	}
 	if u := currentUser(r); u.ID != 0 {
 		p.User = &u
 	}
