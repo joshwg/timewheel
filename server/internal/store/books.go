@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"timewheel/internal/fold"
 
 	"timewheel/internal/config"
 	"timewheel/internal/schedule"
@@ -91,12 +92,6 @@ func familyKey(id *int64) int64 {
 	return *id
 }
 
-// likeContains is a LIKE pattern matching text that contains q.
-func likeContains(q string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + r.Replace(q) + "%"
-}
-
 // Books returns, by name, up to limit books whose name contains q (all
 // when q is ""): with public false, u's own and their family's; with
 // public true, other people's public books.
@@ -106,8 +101,8 @@ func (s *Store) Books(u User, q string, public bool, limit int) ([]Book, error) 
 		where = "b.public = 1 AND NOT " + where
 	}
 	rows, err := s.db.Query("SELECT "+bookCols+bookFrom+"WHERE "+where+
-		` AND b.name LIKE ? ESCAPE '\' ORDER BY b.name COLLATE NOCASE, b.id LIMIT ?`,
-		u.ID, familyKey(u.FamilyID), likeContains(strings.TrimSpace(q)), limit)
+		` AND instr(fold(b.name), ?) > 0 ORDER BY fold(b.name), b.id LIMIT ?`,
+		u.ID, familyKey(u.FamilyID), fold.Key(q), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +123,7 @@ func (s *Store) Books(u User, q string, public bool, limit int) ([]Book, error) 
 func nameTaken(tx *sql.Tx, ownerID int64, familyID *int64, name string, except int64) (bool, error) {
 	var n int
 	err := tx.QueryRow(`SELECT COUNT(*) FROM books WHERE (owner_id = ? OR COALESCE(family_id, -1) = ?)
-		AND name = ? COLLATE NOCASE AND id != ?`, ownerID, familyKey(familyID), name, except).Scan(&n)
+		AND fold(name) = ? AND id != ?`, ownerID, familyKey(familyID), fold.Key(name), except).Scan(&n)
 	return n > 0, err
 }
 
@@ -236,6 +231,13 @@ func insertRecipe(tx *sql.Tx, r Recipe, now time.Time) (int64, error) {
 	if n >= config.BookRecipesMax {
 		return 0, ErrBookFull
 	}
+	var same int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM recipes WHERE book_id = ? AND fold(title) = ?", r.BookID, fold.Key(r.Title)).Scan(&same); err != nil {
+		return 0, err
+	}
+	if same > 0 {
+		return 0, ErrRecipeExists
+	}
 	res, err := tx.Exec(`INSERT INTO recipes (book_id, task_id, position, title, notes, repeat, every, weekdays, month_day,
 		month, time_of_day, reminder_max, reminder_interval_hours, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.BookID, idPtr(r.TaskID), last+1, r.Title, r.Notes, string(r.Rule.Repeat), r.Rule.Every, r.Rule.Weekdays,
@@ -330,7 +332,7 @@ func (s *Store) BookLinks(taskIDs []int64) (map[int64][]BookLink, error) {
 		}
 		rows, err := s.db.Query("SELECT r.task_id, r.id, "+bookCols+bookFrom+
 			"JOIN recipes r ON r.book_id = b.id WHERE r.task_id IN (?"+strings.Repeat(", ?", len(ids)-1)+
-			") ORDER BY b.name COLLATE NOCASE, b.id", args...)
+			") ORDER BY fold(b.name), b.id", args...)
 		if err != nil {
 			return nil, err
 		}

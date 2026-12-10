@@ -7,6 +7,7 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
 - `server/` is one Go module (`timewheel`). The binary is `cmd/timewheel`. The packages are under `internal/`:
   - `config`: every limit and tunable, in one place. Fixed rules are `const`s in `limits.go`. Operational settings are `var`s that `settings.go` overrides from `TIMEWHEEL_*` env vars, checking ranges. A new setting gets an entry there and a line in `deploy/timewheel.env.example`.
   - `schedule`: recurrence math only, with no database
+  - `fold`: how text is compared with case ignored (full Unicode case folding). Titles, names and descriptions are stored as typed and compared only through `fold.Key`, or the `fold()` SQL function the store registers. SQLite's `NOCASE` and `LIKE` handle only A to Z, so don't use them for these comparisons. `app.js` and `app/src/filters.ts` each have a matching `fold`.
   - `store`: SQLite schema, migrations and queries
   - `auth`: passwords, throttling, web sessions, device tokens, and profile validation
   - `tasks`: task rules (access, input, complete/postpone/skip/pause, search and timeframes), recipe books (`books.go`), administrators acting for users (`admin.go`), the activity log and device actions (`activity.go`; task events reach the log from `store.addEvent`), and the reminder loop. The website and the API both call it.

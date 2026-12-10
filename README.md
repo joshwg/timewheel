@@ -74,8 +74,10 @@ name (numbers in order: "Plant bed 2" before "Plant bed 10"), newest, or
 recently changed. The filters live in the page's address, so a filtered list
 can be bookmarked. In the app they're under **Filter and sort**.
 
-No two tasks you can see share a title (case ignored), so you can tell them
-apart. The task form warns as you type a title already in use, and Create
+No two tasks you can see share a title, so you can tell them apart. Titles,
+notes, and book names and descriptions keep the case you type, but every
+comparison (duplicates, search, sorting) ignores case, in any language:
+"École" matches "école", and "Straße" matches "STRASSE". The task form warns as you type a title already in use, and Create
 or Save stays off until you change it. Titles, notes and book names may hold
 emoji. Importing a book whose recipe titles you already use numbers the new
 tasks ("Mow lawn 2").

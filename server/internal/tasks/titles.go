@@ -1,4 +1,5 @@
-// Task titles: no two tasks a person sees share a title (case ignored),
+// Task titles: no two tasks a person sees share a title (case ignored,
+// by fold.Key; each keeps the case it was typed in),
 // so one can be told from another. A new or renamed task whose title is
 // taken is refused; tasks made from recipes (importing a book, turning a
 // recipe on) are numbered instead: "Mow lawn 2", "Mow lawn 3".
@@ -7,15 +8,34 @@ package tasks
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"timewheel/internal/config"
+	"timewheel/internal/fold"
 	"timewheel/internal/store"
 )
 
 // titleKey is how titles are compared: trimmed, case ignored.
-func titleKey(title string) string { return strings.ToLower(strings.TrimSpace(title)) }
+func titleKey(title string) string { return fold.Key(title) }
+
+// TitlesInUse returns the titles, as typed, of the tasks u sees but task
+// except (0: none), for a form to warn of a clash as one types.
+func (s *Service) TitlesInUse(u store.User, except int64) ([]string, error) {
+	list, err := s.Store.VisibleTasks(u)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(list))
+	for _, t := range list {
+		if t.ID != except {
+			out = append(out, t.Title)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return NaturalLess(out[i], out[j]) })
+	return out, nil
+}
 
 // TakenTitles returns the titles (as titleKey) of the tasks u sees, but
 // task except (0: none).

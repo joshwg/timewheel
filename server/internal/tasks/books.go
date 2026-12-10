@@ -591,7 +591,7 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 		if err := s.build(u, probe, &t); err != nil {
 			return 0, invalid("task %d (%s): %v", i+1, quote(strings.TrimSpace(rf.Title)), err)
 		}
-		key := strings.ToLower(t.Title)
+		key := titleKey(t.Title)
 		if seen[key] {
 			return 0, invalid("the book has %s more than once", quote(t.Title))
 		}
@@ -606,7 +606,7 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	}
 	book := store.Book{OwnerID: u.ID, FamilyID: u.FamilyID, Name: in.Name, Description: in.Description}
 	id, err := s.Store.ImportBook(book, recipes, tasks, u.ID, s.now())
-	if errors.Is(err, store.ErrRecipeExists) { // titles differing only in case the map missed
+	if errors.Is(err, store.ErrRecipeExists) { // can't happen: the map holds titleKeys
 		return 0, invalid("the book has a task more than once")
 	}
 	if err != nil {

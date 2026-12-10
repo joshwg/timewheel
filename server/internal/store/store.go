@@ -7,15 +7,39 @@ package store
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/url"
 	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite" // registers the "sqlite" driver
 
 	"timewheel/internal/config"
+	"timewheel/internal/fold"
 )
+
+// The fold(text) SQL function is fold.Key: queries compare book names and
+// recipe titles with it, since SQLite's NOCASE and LIKE ignore case only
+// for A to Z. (The NOCASE unique index on recipe titles stays as a
+// backstop: anything it refuses, fold refuses too.)
+func init() {
+	err := sqlite.RegisterDeterministicScalarFunction("fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		switch v := args[0].(type) {
+		case string:
+			return fold.Key(v), nil
+		case []byte:
+			return fold.Key(string(v)), nil
+		case nil:
+			return nil, nil
+		default:
+			return nil, fmt.Errorf("fold: not text: %T", v)
+		}
+	})
+	if err != nil {
+		panic(err)
+	}
+}
 
 // Errors the store returns for expected conditions.
 var (

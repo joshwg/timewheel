@@ -7,6 +7,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Swit
 import type { Api, Me, Repeat, TaskDetail, TaskInput } from '../api';
 import { deviceTimeZone, fromParts, isoDate, prettyDate } from '../format';
 import { loadNewTaskPrefs, type NewTaskPrefs, saveNewTaskPrefs } from '../storage';
+import { fold } from '../filters';
 import { useTheme } from '../theme';
 import { TimeSelect } from '../TimeSelect';
 import { Button, Card, Chip, ErrorText, Field, Header, Hint, Label } from '../ui';
@@ -103,15 +104,15 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
     api
       .tasks()
       .then((list) => {
-        if (live) setTaken(new Set(list.filter((x) => x.id !== editing?.task.id).map((x) => x.title.trim().toLowerCase())));
+        if (live) setTaken(new Set(list.filter((x) => x.id !== editing?.task.id).map((x) => fold(x.title))));
       })
       .catch(() => {}); // the server still checks
     return () => {
       live = false;
     };
   }, [api, editing]);
-  const titleKey = form.title.trim().toLowerCase();
-  const clash = titleKey !== '' && titleKey !== editing?.task.title.trim().toLowerCase() && taken.has(titleKey);
+  const titleKey = fold(form.title);
+  const clash = titleKey !== '' && titleKey !== fold(editing?.task.title ?? '') && taken.has(titleKey);
 
   // A new task starts from the schedule, reminder and paused settings last
   // used on this phone, and remembers them as they change.

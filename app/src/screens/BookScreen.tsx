@@ -143,8 +143,10 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   const showAdd = async () => {
     if (!book) return;
     try {
-      const titles = new Set(book.recipes.map((r) => r.title.toLowerCase()));
-      setAdding((await api.tasks()).filter((x) => !titles.has(x.title.toLowerCase())));
+      // Tasks the book doesn't hold yet (one whose title it has for another
+      // task goes in numbered, after asking: see addToBookAsking).
+      const inBook = new Set(book.recipes.map((r) => r.task_id));
+      setAdding((await api.tasks()).filter((x) => !inBook.has(x.id)));
       setTicked([]);
     } catch (err) {
       setError((err as Error).message);

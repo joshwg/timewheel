@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"timewheel/internal/fold"
 	"unicode/utf8"
 
 	"timewheel/internal/config"
@@ -58,8 +59,7 @@ func (f Filter) Narrowed() bool {
 // Matches reports whether t's title or notes contain q, case ignored (""
 // matches everything).
 func Matches(t store.Task, q string) bool {
-	q = strings.ToLower(strings.TrimSpace(q))
-	return q == "" || strings.Contains(strings.ToLower(t.Title), q) || strings.Contains(strings.ToLower(t.Notes), q)
+	return fold.Contains(t.Title, q) || fold.Contains(t.Notes, q)
 }
 
 // Within reports whether t next comes due in the timeframe (a key of
@@ -191,10 +191,11 @@ func OptionKey(opts []Option, key string) string {
 	return ""
 }
 
-// NaturalLess orders titles case-blind with runs of digits by value, so
-// "Plant bed 2" comes before "Plant bed 10".
+// NaturalLess orders titles case-blind (as fold.Key) with runs of digits
+// by value, so "Plant bed 2" comes before "Plant bed 10". Titles the same
+// but for case keep their order.
 func NaturalLess(a, b string) bool {
-	a, b = strings.ToLower(a), strings.ToLower(b)
+	a, b = fold.Key(a), fold.Key(b)
 	for a != "" && b != "" {
 		if isDigit(a[0]) && isDigit(b[0]) {
 			na, nb := digits(a), digits(b)

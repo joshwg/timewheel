@@ -247,3 +247,67 @@ func TestExportImportFile(t *testing.T) {
 		t.Errorf("failed imports left books behind: %+v", mine)
 	}
 }
+
+// TestCaseFolding: titles and book names keep the case they were typed
+// in, but compare with case ignored beyond A to Z too (SQLite's NOCASE and
+// LIKE alone would let "École" and "école" both through).
+func TestCaseFolding(t *testing.T) {
+	f := newFixture(t)
+	book, err := f.svc.CreateBook(f.ann, BookInput{Name: "École", Description: "Jobs for SCHOOL Days"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "école"}); !isInvalid(err, "already have a recipe book called “école”") {
+		t.Errorf("book name, other case: %v", err)
+	}
+	if err := f.svc.UpdateBook(f.ann, book, BookInput{Name: "ÉCOLE", Description: "Jobs for SCHOOL Days"}); err != nil {
+		t.Errorf("renaming a book to its own name in capitals: %v", err)
+	}
+	if b, _ := f.svc.GetBook(f.ann, book); b.Name != "ÉCOLE" || b.Description != "Jobs for SCHOOL Days" {
+		t.Errorf("book kept %q / %q", b.Name, b.Description)
+	}
+	for _, q := range []string{"école", "COLE", "É"} {
+		if mine, _, err := f.svc.Books(f.bob, q); err != nil || len(mine) != 1 {
+			t.Errorf("book search %q: %d, %v", q, len(mine), err)
+		}
+	}
+
+	// Task titles.
+	street, err := f.svc.Create(f.ann, daily("Sweep the Straße"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Create(f.ann, daily("SWEEP THE STRASSE")); !isInvalid(err, "already a task called") {
+		t.Errorf("title, folded: %v", err)
+	}
+	if err := f.svc.Update(f.ann, street, daily("sweep the straße")); err != nil {
+		t.Errorf("a task's own title in other case: %v", err)
+	}
+	if got := f.task(street).Title; got != "sweep the straße" {
+		t.Errorf("title kept as %q", got)
+	}
+	list, _ := f.st.VisibleTasks(f.ann)
+	if shown, _ := Search(f.ann, list, Filter{Q: "STRASSE"}, nil, f.clock); len(shown) != 1 {
+		t.Errorf("search STRASSE found %d", len(shown))
+	}
+
+	// Recipe titles in a book: Bob's private "SWEEP THE STRASSE" (Ann
+	// can't see it) clashes with Ann's copy, and goes in numbered.
+	if err := f.svc.AddTask(f.ann, book, street); err != nil {
+		t.Fatal(err)
+	}
+	bobs, err := f.svc.Create(f.bob, daily("SWEEP THE STRASSE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clash *TitlesTakenError
+	if err := f.svc.AddTask(f.bob, book, bobs); !errors.As(err, &clash) || clash.Renamed[0].AsNew != "SWEEP THE STRASSE 2" {
+		t.Errorf("recipe title, folded: %v", err)
+	}
+	// And the store refuses it on its own too.
+	r := f.recipes(book)[0]
+	r.ID, r.Title = 0, "SWEEP THE STRASSE"
+	if _, err := f.st.AddRecipe(r, f.clock); !errors.Is(err, store.ErrRecipeExists) {
+		t.Errorf("store recipe, folded: %v", err)
+	}
+}

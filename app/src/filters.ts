@@ -75,10 +75,19 @@ export const NO_FILTER: Filter = { q: '', all: false, frame: '', status: '', rep
 // search and timeframe.
 export const narrowed = (f: Filter) => f.status !== '' || f.repeat !== '' || f.who !== '' || f.book !== 0 || f.sort !== '';
 
+// fold is text as it's compared, case ignored: trimmed, composed, and
+// upper- then lower-cased, which folds "ß" to "ss" as the server does
+// (server/internal/fold). Text itself is always kept as typed.
+export function fold(s: string): string {
+  let t = s.trim();
+  if (typeof t.normalize === 'function') t = t.normalize('NFC');
+  return t.toUpperCase().toLowerCase();
+}
+
 // matches reports whether the task's title or notes contain q, case ignored.
 export function matches(task: Task, q: string): boolean {
-  const s = q.trim().toLowerCase();
-  return s === '' || task.title.toLowerCase().includes(s) || (task.notes ?? '').toLowerCase().includes(s);
+  const s = fold(q);
+  return s === '' || fold(task.title).includes(s) || fold(task.notes ?? '').includes(s);
 }
 
 // within reports whether the task next comes due in the timeframe: today

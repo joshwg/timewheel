@@ -1217,7 +1217,7 @@ func TestTitlesAndEmoji(t *testing.T) {
 	}
 
 	// Bob sees Ann's shared task: its title, in any case, is taken for him.
-	if form := get(bob, "/tasks/new"); !strings.Contains(form, `data-taken="[&#34;🌱 water the plants 💧&#34;]"`) ||
+	if form := get(bob, "/tasks/new"); !strings.Contains(form, `data-taken="[&#34;🌱 Water the plants 💧&#34;]"`) ||
 		!strings.Contains(form, "data-title-taken hidden") || !strings.Contains(form, "<button data-save-task>Create task</button>") {
 		t.Fatalf("new-task form lacks the taken titles:\n%s", form)
 	}
@@ -1227,7 +1227,7 @@ func TestTitlesAndEmoji(t *testing.T) {
 		t.Fatalf("taken title: %s %s", res.Status, body)
 	}
 	// Editing keeps its own title, which the form doesn't count as taken.
-	if form := get(ann, taskPath+"/edit"); !strings.Contains(form, `data-taken="[]"`) || !strings.Contains(form, `data-own="🌱 water the plants 💧"`) {
+	if form := get(ann, taskPath+"/edit"); !strings.Contains(form, `data-taken="[]"`) || !strings.Contains(form, `data-own="🌱 Water the plants 💧"`) {
 		t.Fatalf("edit form:\n%s", form)
 	}
 	task.Set("title", water)

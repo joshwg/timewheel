@@ -18,6 +18,15 @@
 (function () {
   "use strict";
 
+  // fold is text as it's compared, case ignored: trimmed, composed, and
+  // upper- then lower-cased, which folds "ß" to "ss" as the server does
+  // (internal/fold). Text itself is always kept as typed.
+  const fold = function (s) {
+    s = String(s).trim();
+    if (s.normalize) s = s.normalize("NFC");
+    return s.toUpperCase().toLowerCase();
+  };
+
   // ---- tick lists ----
   // initPicks sets up the data-pick forms in root (again after a live
   // refresh replaces them).
@@ -31,9 +40,9 @@
       form.addEventListener("change", update);
       if (filter) {
         filter.addEventListener("input", function () {
-          const q = filter.value.trim().toLowerCase();
+          const q = fold(filter.value);
           form.querySelectorAll(".pick-list li").forEach(function (li) {
-            li.hidden = q !== "" && li.textContent.toLowerCase().indexOf(q) < 0;
+            li.hidden = q !== "" && fold(li.textContent).indexOf(q) < 0;
           });
         });
         // Enter in the filter mustn't submit the form.
@@ -395,18 +404,19 @@
 
   // ---- task titles ----
   // The task form's title box knows the titles already in use
-  // (data-taken, lower case): a taken one shows why it can't be used and
-  // turns off the save button.
+  // (data-taken): a taken one, case ignored, shows why it can't be used
+  // and turns off the save button. (The server checks again.)
   const titleBox = document.querySelector("input[data-taken]");
   if (titleBox) {
     let taken = [];
-    try { taken = JSON.parse(titleBox.dataset.taken) || []; } catch (_) { taken = []; }
+    try { taken = (JSON.parse(titleBox.dataset.taken) || []).map(fold); } catch (_) { taken = []; }
+    const own = fold(titleBox.dataset.own || "");
     const warn = document.querySelector("[data-title-taken]");
     const save = titleBox.form && titleBox.form.querySelector("[data-save-task]");
     const check = function () {
       const title = titleBox.value.trim();
-      const key = title.toLowerCase();
-      const clash = title !== "" && key !== (titleBox.dataset.own || "") && taken.indexOf(key) >= 0;
+      const key = fold(title);
+      const clash = title !== "" && key !== own && taken.indexOf(key) >= 0;
       if (warn) {
         warn.hidden = !clash;
         const name = warn.querySelector("[data-title]");

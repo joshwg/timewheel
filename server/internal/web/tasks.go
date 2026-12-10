@@ -272,8 +272,8 @@ type formData struct {
 	// For is the user an administrator is making or editing the task for;
 	// nil when it is the user's own (or their family's).
 	For *store.User
-	// Taken is a JSON list of the titles (lower case) of the other tasks
-	// the owner sees; Own the task's saved title, which may stay.
+	// Taken is a JSON list of the titles (as typed) of the other tasks the
+	// owner sees; Own the task's saved title, which may stay.
 	Taken, Own string
 }
 
@@ -292,21 +292,16 @@ func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	// The titles in use, for the page to warn of a clash as one types (the
 	// task's own saved title may stay, even if it clashes).
-	taken, err := s.cfg.Tasks.TakenTitles(u, d.ID)
+	titles, err := s.cfg.Tasks.TitlesInUse(u, d.ID)
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	keys := make([]string, 0, len(taken))
-	for k := range taken {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	b, _ := json.Marshal(keys)
+	b, _ := json.Marshal(titles)
 	d.Taken = string(b)
 	if d.ID != 0 {
 		if t, err := s.cfg.Store.Task(d.ID); err == nil {
-			d.Own = strings.ToLower(strings.TrimSpace(t.Title))
+			d.Own = t.Title
 		}
 	}
 	title := "New task"
