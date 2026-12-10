@@ -53,21 +53,24 @@ func (s *Store) DeleteSession(tokenHash string) error {
 
 // Device is a phone signed in to the app.
 type Device struct {
-	ID         int64
-	UserID     int64
-	Name       string
-	Platform   string // "ios", "android" or "other"
-	PushToken  string // Expo push token, "" until the app registers one
+	ID        int64
+	UserID    int64
+	Name      string
+	Platform  string // "ios", "android" or "other"
+	PushToken string // Expo push token, "" until the app registers one
+	// Disabled devices were turned off from the website: they can't use
+	// the account and get no notifications.
+	Disabled   bool
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 }
 
-const deviceCols = "d.id, d.user_id, d.name, d.platform, d.push_token, d.created_at, d.last_seen_at"
+const deviceCols = "d.id, d.user_id, d.name, d.platform, d.push_token, d.disabled, d.created_at, d.last_seen_at"
 
 func scanDevice(row scanner, extra ...any) (Device, error) {
 	var d Device
 	var created, seen int64
-	if err := row.Scan(append([]any{&d.ID, &d.UserID, &d.Name, &d.Platform, &d.PushToken, &created, &seen}, extra...)...); err != nil {
+	if err := row.Scan(append([]any{&d.ID, &d.UserID, &d.Name, &d.Platform, &d.PushToken, &d.Disabled, &created, &seen}, extra...)...); err != nil {
 		return Device{}, notFound(err)
 	}
 	d.CreatedAt, d.LastSeenAt = fromMS(created), fromMS(seen)
@@ -89,13 +92,14 @@ func (s *Store) CreateDevice(tokenHash string, userID int64, name, platform stri
 }
 
 // DeviceByHash finds the device with this token hash that has been seen
-// since `since`, with its (enabled) user, and marks it seen at now.
+// since `since`, with its (enabled) user, and marks it seen at now. The
+// device may be turned off (Disabled): the caller decides.
 func (s *Store) DeviceByHash(tokenHash string, since, now time.Time) (Device, User, error) {
 	var d Device
 	var created, seen int64
-	u, err := scanUser(s.db.QueryRow("SELECT "+userCols+", d.id, d.name, d.platform, d.push_token, d.created_at, d.last_seen_at"+userFrom+
+	u, err := scanUser(s.db.QueryRow("SELECT "+userCols+", d.id, d.name, d.platform, d.push_token, d.disabled, d.created_at, d.last_seen_at"+userFrom+
 		"JOIN devices d ON d.user_id = u.id WHERE d.token_hash = ? AND d.last_seen_at > ? AND u.disabled = 0",
-		tokenHash, ms(since)), &d.ID, &d.Name, &d.Platform, &d.PushToken, &created, &seen)
+		tokenHash, ms(since)), &d.ID, &d.Name, &d.Platform, &d.PushToken, &d.Disabled, &created, &seen)
 	if err != nil {
 		return Device{}, User{}, err
 	}
@@ -124,9 +128,9 @@ func (s *Store) UserDevices(userID int64) ([]Device, error) {
 	return out, rows.Err()
 }
 
-// PushTokens returns the push tokens of a user's devices.
+// PushTokens returns the push tokens of a user's devices that are on.
 func (s *Store) PushTokens(userID int64) ([]string, error) {
-	rows, err := s.db.Query("SELECT push_token FROM devices WHERE user_id = ? AND push_token != ''", userID)
+	rows, err := s.db.Query("SELECT push_token FROM devices WHERE user_id = ? AND push_token != '' AND disabled = 0", userID)
 	if err != nil {
 		return nil, err
 	}
@@ -162,6 +166,11 @@ func (s *Store) SetPushToken(deviceID int64, token string) error {
 func (s *Store) ClearPushToken(token string) error {
 	_, err := s.db.Exec("UPDATE devices SET push_token = '' WHERE push_token = ?", token)
 	return err
+}
+
+// SetDeviceDisabled turns a device off or back on. userID must own it.
+func (s *Store) SetDeviceDisabled(id, userID int64, disabled bool) error {
+	return affected(s.db.Exec("UPDATE devices SET disabled = ? WHERE id = ? AND user_id = ?", disabled, id, userID))
 }
 
 // DeleteDevice signs a device out. userID must own it.

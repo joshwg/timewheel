@@ -82,6 +82,36 @@ export type TaskEvent = {
 
 export type TaskDetail = { task: Task; events: TaskEvent[] };
 
+// A recipe book: a set of task recipes (copies of tasks' definitions).
+// State says where a recipe's task stands, for those who can change the
+// book ("" for others): "none" means it has no task yet.
+export type RecipeState = 'on' | 'paused' | 'finished' | 'none' | '';
+
+export type Recipe = {
+  id: number;
+  title: string;
+  notes: string;
+  schedule: string;
+  state: RecipeState;
+  task_id: number | null;
+};
+
+export type Book = {
+  id: number;
+  name: string;
+  description: string;
+  public: boolean;
+  owner_name: string;
+  family_name: string;
+  recipe_count: number;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_import: boolean;
+  recipes: Recipe[];
+};
+
+export type BookInput = { name: string; description: string; public: boolean };
+
 // SignedOutError is thrown when the server no longer accepts the token.
 export class SignedOutError extends Error {}
 
@@ -187,4 +217,19 @@ export class Api {
   complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
   skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
   setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
+
+  books = (q = '') => this.call<{ mine: Book[]; public: Book[] }>('GET', `/api/v1/books?q=${encodeURIComponent(q)}`);
+  book = async (id: number) => (await this.call<{ book: Book }>('GET', `/api/v1/books/${id}`)).book;
+  createBook = async (input: BookInput) => (await this.call<{ book: Book }>('POST', '/api/v1/books', input)).book;
+  updateBook = async (id: number, input: BookInput) => (await this.call<{ book: Book }>('PUT', `/api/v1/books/${id}`, input)).book;
+  deleteBook = (id: number) => this.call<void>('DELETE', `/api/v1/books/${id}`);
+  addToBook = async (id: number, taskId: number) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_id: taskId })).book;
+  removeRecipe = async (id: number, recipeId: number) =>
+    (await this.call<{ book: Book }>('DELETE', `/api/v1/books/${id}/recipes/${recipeId}`)).book;
+  setRecipeOn = async (id: number, recipeId: number, on: boolean) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes/${recipeId}/on`, { on })).book;
+  setBookOn = async (id: number, on: boolean) => (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/on`, { on })).book;
+  importBook = async (id: number) => (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/import`)).book;
+  exportBook = (id: number) => this.call<unknown>('GET', `/api/v1/books/${id}/export`);
 }

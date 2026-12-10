@@ -66,9 +66,10 @@ func (s *Service) now() time.Time {
 
 // CanSee reports whether u may see (and so act on) t: their own task, or
 // one shared with their family. Family members trust each other: anyone
-// who sees a task may edit it, complete it or pause it.
+// who sees a task may edit it, complete it or pause it. Administrators
+// may see and act on every task (see admin.go).
 func CanSee(u store.User, t store.Task) bool {
-	return t.OwnerID == u.ID || u.InFamily(t.FamilyID)
+	return t.OwnerID == u.ID || u.InFamily(t.FamilyID) || u.IsAdmin
 }
 
 // CanDelete reports whether u may delete t: its owner, or an administrator.
@@ -274,17 +275,28 @@ func firstState(t store.Task, paused bool, now time.Time) (store.TaskState, erro
 }
 
 // Create makes a task owned by u.
-func (s *Service) Create(u store.User, in Input) (int64, error) {
-	t := store.Task{OwnerID: u.ID}
-	if err := s.build(u, in, &t); err != nil {
+func (s *Service) Create(u store.User, in Input) (int64, error) { return s.CreateFor(u, 0, in) }
+
+// CreateFor makes a task owned by ownerID (0: u), which only an
+// administrator may do for someone else.
+func (s *Service) CreateFor(u store.User, ownerID int64, in Input) (int64, error) {
+	owner, err := s.forUser(u, ownerID)
+	if err != nil {
+		return 0, err
+	}
+	t := store.Task{OwnerID: owner.ID}
+	if err := s.build(owner, in, &t); err != nil {
 		return 0, err
 	}
 	now := s.now()
-	var err error
 	if t.State, err = firstState(t, in.Paused, now); err != nil {
 		return 0, err
 	}
-	return s.Store.CreateTask(t, u.ID, now)
+	id, err := s.Store.CreateTask(t, u.ID, now)
+	if err == nil {
+		s.TellOwner(u, owner.ID, t.FamilyID, "created the task "+quote(t.Title), fmt.Sprintf("/tasks/%d", id))
+	}
+	return id, err
 }
 
 // Update edits a task u may see. The current occurrence starts over from
@@ -294,19 +306,29 @@ func (s *Service) Update(u store.User, id int64, in Input) error {
 	if err != nil {
 		return err
 	}
+	// An administrator edits as the owner would.
+	family := t.FamilyID
+	editor, err := s.actor(u, t.OwnerID, t.FamilyID)
+	if err != nil {
+		return err
+	}
 	// A member editing someone else's shared task can't take it out of
 	// the family: only its owner can make it private.
-	if t.OwnerID != u.ID && t.FamilyID != nil {
+	if t.OwnerID != editor.ID && t.FamilyID != nil {
 		in.Shared = true
 	}
-	if err := s.build(u, in, &t); err != nil {
+	if err := s.build(editor, in, &t); err != nil {
 		return err
 	}
 	now := s.now()
 	if t.State, err = firstState(t, in.Paused, now); err != nil {
 		return err
 	}
-	return s.Store.UpdateTask(t, u.ID, now)
+	if err := s.Store.UpdateTask(t, u.ID, now); err != nil {
+		return err
+	}
+	s.TellOwner(u, t.OwnerID, family, "edited the task "+quote(t.Title), fmt.Sprintf("/tasks/%d", t.ID))
+	return nil
 }
 
 // Delete deletes a task u owns (or any, for an administrator) that u can see.
@@ -318,7 +340,11 @@ func (s *Service) Delete(u store.User, id int64) error {
 	if !CanDelete(u, t) {
 		return ErrForbidden
 	}
-	return s.Store.DeleteTask(id)
+	if err := s.Store.DeleteTask(id); err != nil {
+		return err
+	}
+	s.TellOwner(u, t.OwnerID, t.FamilyID, "deleted the task "+quote(t.Title), "/")
+	return nil
 }
 
 // ---- acting on occurrences ----
@@ -358,6 +384,13 @@ func (s *Service) finish(u store.User, id int64, kind, note string) error {
 		}
 		err = s.Store.SetTaskState(id, t.State, next, now,
 			store.Event{UserID: &u.ID, Kind: kind, DueAt: t.State.DueAt, Note: note, At: now})
+		if err == nil {
+			what := "marked the task " + quote(t.Title) + " done"
+			if kind == store.EventSkipped {
+				what = "skipped the task " + quote(t.Title) + " this time"
+			}
+			s.TellOwner(u, t.OwnerID, t.FamilyID, what, fmt.Sprintf("/tasks/%d", t.ID))
+		}
 		if !errors.Is(err, store.ErrConflict) {
 			return err
 		}
@@ -368,13 +401,27 @@ func (s *Service) finish(u store.User, id int64, kind, note string) error {
 // SetPaused pauses a task (no notifications) or resumes it from the next
 // occurrence after now.
 func (s *Service) SetPaused(u store.User, id int64, paused bool) error {
+	t, changed, err := s.setPaused(u, id, paused)
+	if err == nil && changed {
+		verb := "resumed"
+		if paused {
+			verb = "paused"
+		}
+		s.TellOwner(u, t.OwnerID, t.FamilyID, verb+" the task "+quote(t.Title), fmt.Sprintf("/tasks/%d", t.ID))
+	}
+	return err
+}
+
+// setPaused does SetPaused without telling the owner, and returns the
+// task and whether it changed.
+func (s *Service) setPaused(u store.User, id int64, paused bool) (store.Task, bool, error) {
 	for range 3 {
 		t, err := s.Get(u, id)
 		if err != nil {
-			return err
+			return t, false, err
 		}
 		if t.State.Paused == paused {
-			return nil
+			return t, false, nil
 		}
 		now := s.now()
 		next := t.State
@@ -384,17 +431,17 @@ func (s *Service) SetPaused(u store.User, id int64, paused bool) error {
 			kind = store.EventResumed
 			if next, err = firstState(t, false, now); err != nil {
 				if t.Rule.Repeat != schedule.Once {
-					return err
+					return t, false, err
 				}
 				next = store.TaskState{} // a passed one-time task stays finished
 			}
 		}
 		err = s.Store.SetTaskState(id, t.State, next, now, store.Event{UserID: &u.ID, Kind: kind, At: now})
 		if !errors.Is(err, store.ErrConflict) {
-			return err
+			return t, err == nil, err
 		}
 	}
-	return store.ErrConflict
+	return store.Task{}, false, store.ErrConflict
 }
 
 // ---- the reminder loop ----
@@ -535,10 +582,30 @@ func (s *Service) TaskURL(id int64) string {
 	return fmt.Sprintf("%s/tasks/%d", strings.TrimRight(s.BaseURL, "/"), id)
 }
 
+// testMessage is the message of a test notification.
+func (s *Service) testMessage() notify.Message {
+	return notify.Message{Title: "Timewheel test", Body: "Notifications are working.",
+		URL: strings.TrimRight(s.BaseURL, "/") + "/account"}
+}
+
 // SendTest sends u a test notification on every channel they have on.
 func (s *Service) SendTest(ctx context.Context, u store.User) string {
-	return s.Notify.Send(ctx, []store.User{u}, notify.Message{
-		Title: "Timewheel test", Body: "Notifications are working.", URL: strings.TrimRight(s.BaseURL, "/") + "/account"})
+	return s.Notify.Send(ctx, []store.User{u}, s.testMessage())
+}
+
+// TestBlocked says why a test on one channel (notify.KindEmail, KindPush,
+// KindSMS) can't reach u, or "" if it can.
+func (s *Service) TestBlocked(u store.User, kind string) string {
+	return s.Notify.WhyNotVia(u, kind)
+}
+
+// SendTestVia sends u a test on one channel and returns how many
+// deliveries it made (push sends one per phone).
+func (s *Service) SendTestVia(ctx context.Context, u store.User, kind string) (int, error) {
+	if why := s.TestBlocked(u, kind); why != "" {
+		return 0, errors.New(why)
+	}
+	return s.Notify.SendVia(ctx, u, kind, s.testMessage())
 }
 
 // ---- display ----
@@ -559,4 +626,44 @@ func Status(t store.Task, now time.Time) string {
 		return "overdue"
 	}
 	return "upcoming"
+}
+
+// ---- finding tasks ----
+
+// Matches reports whether t's title contains q, case ignored ("" matches
+// everything).
+func Matches(t store.Task, q string) bool {
+	q = strings.TrimSpace(q)
+	return q == "" || strings.Contains(strings.ToLower(t.Title), strings.ToLower(q))
+}
+
+// Timeframes are the ranges the upcoming list can be narrowed to.
+var Timeframes = []struct{ Key, Label string }{
+	{"", "All"}, {"today", "Today"}, {"tomorrow", "Tomorrow"}, {"week", "Next 7 days"},
+}
+
+// Within reports whether t next comes due in the timeframe (a key of
+// Timeframes; "" is any time), by the calendar in tz: "today" is until
+// midnight, "tomorrow" the day after, "week" today and the six days after.
+func Within(t store.Task, frame, tz string, now time.Time) bool {
+	if frame == "" {
+		return true
+	}
+	if t.State.DueAt == nil {
+		return false
+	}
+	loc := loadLocation(tz)
+	local := now.In(loc)
+	midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	from, to := midnight, midnight.AddDate(0, 0, 1)
+	switch frame {
+	case "today":
+	case "tomorrow":
+		from, to = to, midnight.AddDate(0, 0, 2)
+	case "week":
+		to = midnight.AddDate(0, 0, 7)
+	default:
+		return true
+	}
+	return !t.State.DueAt.Before(from) && t.State.DueAt.Before(to)
 }

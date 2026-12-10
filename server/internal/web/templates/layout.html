@@ -23,6 +23,7 @@
   <nav class="tabs" aria-label="Main">
     <a class="tab" href="/"{{if eq $.Nav "home"}} aria-current="page"{{end}}>Tasks</a>
     <a class="tab" href="/tasks/new"{{if eq $.Nav "new"}} aria-current="page"{{end}}>New task</a>
+    <a class="tab" href="/books"{{if eq $.Nav "books"}} aria-current="page"{{end}}>Recipe books</a>
     {{if .IsAdmin}}
     <a class="tab admin" href="/admin/users"{{if eq $.Nav "users"}} aria-current="page"{{end}}>Users</a>
     <a class="tab admin" href="/admin/families"{{if eq $.Nav "families"}} aria-current="page"{{end}}>Families</a>

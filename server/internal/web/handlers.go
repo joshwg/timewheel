@@ -3,12 +3,14 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"timewheel/internal/auth"
+	"timewheel/internal/notify"
 	"timewheel/internal/store"
 )
 
@@ -88,11 +90,19 @@ type accountData struct {
 	Devices   []store.Device
 	Timezones []string
 	Members   []store.User
+	// Tests are the "send a test" buttons, one per channel.
+	Tests []testButton
+	// Unsaved is set when the profile form shows a failed save's values.
+	Unsaved bool
 }
 
 func (s *Server) accountData(u store.User) (accountData, error) {
 	d := accountData{Profile: store.Profile{DisplayName: u.DisplayName, Email: u.Email, Phone: u.Phone,
 		Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail}, Timezones: Timezones}
+	for _, t := range testKinds {
+		t.Blocked = s.cfg.Tasks.TestBlocked(u, t.Kind)
+		d.Tests = append(d.Tests, t)
+	}
 	var err error
 	if d.Devices, err = s.cfg.Store.UserDevices(u.ID); err != nil {
 		return d, err
@@ -116,7 +126,7 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, status in
 		return
 	}
 	if tried != nil {
-		d.Profile = *tried
+		d.Profile, d.Unsaved = *tried, true
 	}
 	s.render(w, r, status, "account", page{Title: "Account", Err: errMsg, Data: d})
 }
@@ -180,13 +190,72 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 	redirect(w, r, "/account", "device")
 }
 
+// deviceOn turns one of the user's devices off or back on.
+func (s *Server) deviceOn(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	on := r.PostFormValue("on") == "1"
+	if err := s.cfg.Store.SetDeviceDisabled(id, currentUser(r).ID, !on); errors.Is(err, store.ErrNotFound) {
+		http.NotFound(w, r)
+		return
+	} else if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if on {
+		redirect(w, r, "/account", "deviceon")
+	} else {
+		redirect(w, r, "/account", "deviceoff")
+	}
+}
+
+// testButton is one "send a test" button on the account page.
+type testButton struct {
+	Kind    string // notify.KindEmail, ...
+	Label   string // the button's text
+	Noun    string // what it sends, for messages: "test email"
+	Blocked string // why it can't send, "" if it can
+}
+
+var testKinds = []testButton{
+	{Kind: notify.KindEmail, Label: "Send a test email", Noun: "test email"},
+	{Kind: notify.KindSMS, Label: "Send a test text", Noun: "test text"},
+	{Kind: notify.KindPush, Label: "Send a test notification to the app", Noun: "test app notification"},
+}
+
+// testNotification sends a test on the channel the button names.
 func (s *Server) testNotification(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	summary := s.cfg.Tasks.SendTest(r.Context(), u)
+	var t *testButton
+	for i := range testKinds {
+		if testKinds[i].Kind == r.PostFormValue("channel") {
+			t = &testKinds[i]
+		}
+	}
+	var msg, errMsg string
+	switch n, err := 0, error(nil); {
+	case t == nil:
+		errMsg = "Pick what to send a test to."
+	default:
+		n, err = s.cfg.Tasks.SendTestVia(r.Context(), u, t.Kind)
+		switch {
+		case err != nil:
+			errMsg = fmt.Sprintf("Couldn't send the %s: %v.", t.Noun, err)
+		case n == 0:
+			errMsg = fmt.Sprintf("No %s was sent.", t.Noun)
+		case n == 1:
+			msg = fmt.Sprintf("Sent a %s.", t.Noun)
+		default:
+			msg = fmt.Sprintf("Sent a %s to %d phones.", t.Noun, n)
+		}
+	}
 	d, err := s.accountData(u)
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "account", page{Title: "Account", Msg: "Test sent — " + summary, Data: d})
+	s.render(w, r, http.StatusOK, "account", page{Title: "Account", Msg: msg, Err: errMsg, Data: d})
 }

@@ -1,0 +1,23 @@
+{{/* Pieces shared by several pages. */}}
+
+{{/* devices lists a user's phones and tablets with their controls; Base
+     is where its forms post: "/account" or "/admin/users/ID". */}}
+{{define "devices"}}
+{{if .Devices}}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Platform</th><th>Notifications</th><th>Signed in</th><th>Last used</th><th>Access</th><th></th></tr></thead>
+  <tbody>
+  {{range .Devices}}
+  <tr{{if .Disabled}} class="off"{{end}}><td>{{.Name}}</td><td>{{.Platform}}</td>
+    <td>{{if .Disabled}}<span class="hint">Off (device turned off)</span>{{else if .PushToken}}On{{else}}<span class="hint">Not set up on the device</span>{{end}}</td>
+    <td>{{date .CreatedAt}}</td><td>{{relative (ptr .LastSeenAt)}}</td>
+    <td><form method="post" action="{{$.Base}}/devices/{{.ID}}/on">
+      {{if .Disabled}}<input type="hidden" name="on" value="1"><button class="small" title="Let it use the account and get notifications again">Turn on</button>
+      {{else}}<input type="hidden" name="on" value="0"><button class="ghost small" title="Stop it using the account and getting notifications, until turned back on">Turn off</button>{{end}}
+    </form></td>
+    <td><form method="post" action="{{$.Base}}/devices/{{.ID}}/delete" data-confirm="Remove {{.Name}}? It is signed out; to use it again, log in on it."><button class="ghost small">Remove</button></form></td></tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="hint">No phones or tablets yet. Install the Timewheel app and log in: each device appears here by itself and gets notifications.</p>{{end}}
+{{end}}

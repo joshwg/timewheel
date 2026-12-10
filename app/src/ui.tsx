@@ -1,5 +1,5 @@
 // Small shared building blocks for the screens.
-import React from 'react';
+import React, { forwardRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -56,6 +56,54 @@ export function Field({ label, hint, ...props }: TextInputProps & { label: strin
         style={[styles.input, { color: t.fg, backgroundColor: t.bg, borderColor: t.line }, props.style]}
       />
       {hint ? <Text style={[styles.hint, { color: t.muted }]}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+// PasswordField is a Field with an eye button that shows or hides what was
+// typed. The eye is drawn with plain views, so it needs no icon font.
+export const PasswordField = forwardRef<TextInput, Omit<TextInputProps, 'secureTextEntry'> & { label: string; hint?: string }>(
+  function PasswordField({ label, hint, ...props }, ref) {
+    const t = useTheme();
+    const [shown, setShown] = useState(false);
+    return (
+      <View style={styles.field}>
+        <Text style={[styles.label, { color: t.fg }]}>{label}</Text>
+        <View>
+          <TextInput
+            ref={ref}
+            placeholderTextColor={t.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            {...props}
+            secureTextEntry={!shown}
+            style={[styles.input, styles.inputWithEye, { color: t.fg, backgroundColor: t.bg, borderColor: t.line }, props.style]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={shown ? 'Hide password' : 'Show password'}
+            accessibilityState={{ selected: shown }}
+            onPress={() => setShown(!shown)}
+            hitSlop={8}
+            style={styles.eyeButton}
+          >
+            <Eye color={t.muted} slashed={shown} />
+          </Pressable>
+        </View>
+        {hint ? <Text style={[styles.hint, { color: t.muted }]}>{hint}</Text> : null}
+      </View>
+    );
+  },
+);
+
+// Eye matches the website's: open while the password is hidden (tap to
+// show), struck through while it is shown (tap to hide).
+function Eye({ color, slashed }: { color: string; slashed: boolean }) {
+  return (
+    <View style={styles.eye}>
+      <View style={[styles.eyeLid, { borderColor: color }]} />
+      <View style={[styles.eyePupil, { backgroundColor: color }]} />
+      {slashed ? <View style={[styles.eyeSlash, { backgroundColor: color }]} /> : null}
     </View>
   );
 }
@@ -139,6 +187,12 @@ const styles = StyleSheet.create({
   field: { marginBottom: 14 },
   label: { fontSize: 15, fontWeight: '500', marginBottom: 5 },
   input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+  inputWithEye: { paddingRight: 48 },
+  eyeButton: { position: 'absolute', right: 0, top: 0, bottom: 0, width: 46, alignItems: 'center', justifyContent: 'center' },
+  eye: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  eyeLid: { position: 'absolute', width: 22, height: 14, borderRadius: 11, borderWidth: 2 },
+  eyePupil: { width: 6, height: 6, borderRadius: 3 },
+  eyeSlash: { position: 'absolute', width: 2, height: 26, borderRadius: 1, transform: [{ rotate: '-45deg' }] },
   hint: { fontSize: 13, marginTop: 4 },
   error: { padding: 10, borderRadius: 8, marginBottom: 12, overflow: 'hidden' },
   card: { borderWidth: 1, borderRadius: 12, padding: 16, marginBottom: 14 },

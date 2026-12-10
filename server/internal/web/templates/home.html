@@ -27,6 +27,14 @@
   <a class="button" href="/tasks/new">+ New task</a>
 </div>
 {{$now := .Now}}
+{{if .Data.Any}}
+<form method="get" action="/" class="row search" role="search">
+  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Task name contains…" aria-label="Search tasks by name">
+  {{with .Data.When}}<input type="hidden" name="when" value="{{.}}">{{end}}
+  <button class="ghost">Search</button>
+  {{if .Data.Q}}<a href="/{{with .Data.When}}?when={{.}}{{end}}">Clear</a>{{end}}
+</form>
+{{end}}
 {{if .Data.Due}}
 <section>
   <h2 class="section-due">Due now</h2>
@@ -34,9 +42,16 @@
 </section>
 {{end}}
 <section>
-  <h2>Upcoming</h2>
+  <div class="section-head">
+    <h2>Upcoming</h2>
+    <nav class="frames" aria-label="Upcoming timeframe">
+      {{range .Data.Frames}}<a class="frame" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
+    </nav>
+  </div>
   {{if .Data.Upcoming}}
   <ul class="tasks">{{range .Data.Upcoming}}{{template "row" (row . $now)}}{{end}}</ul>
+  {{else if .Data.Q}}<p class="hint">No upcoming task has “{{.Data.Q}}” in its name{{if .Data.When}} in this timeframe{{end}}.</p>
+  {{else if .Data.When}}<p class="hint">Nothing coming up in this timeframe.</p>
   {{else}}<p class="hint">Nothing scheduled. <a href="/tasks/new">Create a task</a> to get reminders.</p>{{end}}
 </section>
 {{if .Data.Inactive}}

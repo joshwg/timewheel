@@ -28,10 +28,6 @@
     <button>Set password</button>
   </form>
   <p class="hint">Signs the user out of every browser and phone.</p>
-  <h2>Phones</h2>
-  {{if .Data.Devices}}
-  <ul class="plain">{{range .Data.Devices}}<li>{{.Name}} <small class="hint">{{.Platform}}, last used {{relative (ptr .LastSeenAt)}}</small></li>{{end}}</ul>
-  {{else}}<p class="hint">None.</p>{{end}}
   {{if ne $u.ID .User.ID}}
   <h2>Delete</h2>
   <form method="post" action="/admin/users/{{$u.ID}}/delete" data-confirm="Delete {{$u.Name}} and the tasks they own? This can't be undone.">
@@ -41,4 +37,28 @@
   {{end}}
 </section>
 </div>
+
+{{$self := eq $u.ID .User.ID}}
+{{if not $self}}<p class="hint">Changes you make below are made for {{$u.Name}}, who is notified of each one.</p>{{end}}
+<section class="card">
+  <div class="page-head"><h2>Tasks</h2><a class="button ghost small" href="/tasks/new{{if not $self}}?for={{$u.ID}}{{end}}">+ New task{{if not $self}} for {{$u.Name}}{{end}}</a></div>
+  {{if .Data.TaskList}}
+  <ul class="plain">{{range .Data.TaskList}}<li><a href="/tasks/{{.ID}}">{{.Title}}</a> <small class="hint">{{describe .}}{{if .FamilyID}} · {{.FamilyName}}{{end}}{{if ne .OwnerID $u.ID}} · {{.OwnerName}}'s{{end}}{{if .State.Paused}} · paused{{end}}</small></li>{{end}}</ul>
+  {{else}}<p class="hint">No tasks.</p>{{end}}
+</section>
+<section class="card">
+  <h2>Recipe books</h2>
+  {{if .Data.Books}}
+  <ul class="plain">{{range .Data.Books}}<li><a href="/books/{{.ID}}">{{.Name}}</a> <small class="hint">{{.RecipeCount}} task(s){{if .Public}} · public{{end}}{{if ne .OwnerID $u.ID}} · {{.OwnerName}}'s{{end}}</small></li>{{end}}</ul>
+  {{else}}<p class="hint">No recipe books.</p>{{end}}
+  <form method="post" action="/books" class="row">
+    {{if not $self}}<input type="hidden" name="for" value="{{$u.ID}}">{{end}}
+    <input name="name" maxlength="80" required placeholder="New book name" aria-label="New recipe book name">
+    <button class="ghost">Create book{{if not $self}} for {{$u.Name}}{{end}}</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Phones and tablets</h2>
+  {{template "devices" (devicesAt .Data.Devices (printf "/admin/users/%d" $u.ID))}}
+</section>
 {{end}}

@@ -117,6 +117,24 @@ var (
 	TaskEventRetention = 3 * 365 * 24 * time.Hour
 )
 
+// ---- recipe books ----
+
+const (
+	// BookNameMaxLength and BookDescriptionMaxLength cap a recipe book's text.
+	BookNameMaxLength        = 80
+	BookDescriptionMaxLength = 1000
+
+	// BookRecipesMax is the most tasks one recipe book may hold.
+	BookRecipesMax = 200
+
+	// BookSearchResults caps how many books one list or search shows.
+	BookSearchResults = 100
+
+	// BookFileMaxBytes caps an imported recipe book file. It is larger
+	// than HTTPMaxBody: a full book of long notes runs past 64 KiB.
+	BookFileMaxBytes = 1 << 20
+)
+
 // ---- reminders ----
 
 const (

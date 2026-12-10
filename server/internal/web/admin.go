@@ -135,6 +135,10 @@ type userData struct {
 	Families []store.Family
 	Devices  []store.Device
 	Tasks    int
+	// Their tasks (own and family's) and recipe books, for an
+	// administrator to open and change for them.
+	TaskList []store.Task
+	Books    []store.Book
 }
 
 func (s *Server) renderUser(w http.ResponseWriter, r *http.Request, status int, u store.User, errMsg string) {
@@ -154,6 +158,14 @@ func (s *Server) renderUser(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	d.Tasks = counts[u.ID]
+	if d.TaskList, err = s.cfg.Store.VisibleTasks(u); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if d.Books, err = s.cfg.Store.Books(u, "", false, config.BookSearchResults); err != nil {
+		s.serverError(w, err)
+		return
+	}
 	s.render(w, r, status, "user", page{Title: u.Name(), Nav: "users", Err: errMsg, Data: d})
 }
 
@@ -366,4 +378,55 @@ func (s *Server) deleteFamily(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg.Log.Printf("admin %s deleted family %d", currentUser(r).Username, id)
 	redirect(w, r, "/admin/families", "deleted")
+}
+
+// ---- a user's devices ----
+
+// adminDevice runs a change to the {did} device of the {id} user and
+// tells them; what describes it given the device's name in quotes
+// ("turned off your device %s").
+func (s *Server) adminDevice(w http.ResponseWriter, r *http.Request, msg, what string, fn func(userID, deviceID int64) error) {
+	u, ok := s.loadUser(w, r)
+	if !ok {
+		return
+	}
+	did, _ := strconv.ParseInt(r.PathValue("did"), 10, 64)
+	devices, err := s.cfg.Store.UserDevices(u.ID)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	name := ""
+	for _, d := range devices {
+		if d.ID == did {
+			name = d.Name
+		}
+	}
+	if name == "" {
+		http.NotFound(w, r)
+		return
+	}
+	if err := fn(u.ID, did); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	s.cfg.Tasks.TellOwner(currentUser(r), u.ID, u.FamilyID, fmt.Sprintf(what, "“"+name+"”"), "/account")
+	redirect(w, r, fmt.Sprintf("/admin/users/%d", u.ID), msg)
+}
+
+func (s *Server) adminDeviceOn(w http.ResponseWriter, r *http.Request) {
+	on := r.PostFormValue("on") == "1"
+	msg, what := "deviceoff", "turned off your device %s"
+	if on {
+		msg, what = "deviceon", "turned your device %s back on"
+	}
+	s.adminDevice(w, r, msg, what, func(userID, deviceID int64) error {
+		return s.cfg.Store.SetDeviceDisabled(deviceID, userID, !on)
+	})
+}
+
+func (s *Server) adminDeleteDevice(w http.ResponseWriter, r *http.Request) {
+	s.adminDevice(w, r, "device", "removed your device %s", func(userID, deviceID int64) error {
+		return s.cfg.Store.DeleteDevice(deviceID, userID)
+	})
 }

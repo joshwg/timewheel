@@ -41,6 +41,15 @@
   </div>
 </section>
 </div>
+{{with .Data.Books}}
+<form method="post" action="/tasks/{{$t.ID}}/book" class="row add-to-book">
+  <select name="book" aria-label="Recipe book" required>
+    <option value="">Add to a recipe book…</option>
+    {{range .}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+  </select>
+  <button class="ghost">Add</button>
+</form>
+{{end}}
 <section>
   <h2>History</h2>
   {{if .Data.Events}}

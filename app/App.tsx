@@ -17,6 +17,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Api, type Me, SignedOutError, type TaskDetail } from './src/api';
 import { LOCK_AFTER_MS } from './src/config';
 import { dismissTask, intentOf, type NotificationIntent, registerForPush } from './src/notifications';
+import { BookScreen } from './src/screens/BookScreen';
+import { BooksScreen } from './src/screens/BooksScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PinScreen } from './src/screens/PinScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -33,6 +35,8 @@ type Route =
   | { name: 'task'; id: number }
   | { name: 'form'; editing: TaskDetail | null }
   | { name: 'settings' }
+  | { name: 'books' }
+  | { name: 'book'; id: number | null } // null: a new book
   | { name: 'pin' };
 
 export default function App() {
@@ -204,6 +208,33 @@ function Main() {
             }}
             onNew={() => push({ name: 'form', editing: null })}
             onSettings={() => push({ name: 'settings' })}
+            onBooks={() => push({ name: 'books' })}
+            onError={onError}
+          />
+        );
+        break;
+      case 'books':
+        screen = (
+          <BooksScreen
+            api={api}
+            reloadKey={reloadKey}
+            onBack={pop}
+            onOpen={(id) => push({ name: 'book', id })}
+            onNew={() => push({ name: 'book', id: null })}
+            onError={onError}
+          />
+        );
+        break;
+      case 'book':
+        screen = (
+          <BookScreen
+            key={route.id ?? 'new'}
+            api={api}
+            id={route.id}
+            onBack={pop}
+            onOpenBook={(id) => setStack((s) => [...s.slice(0, -1), { name: 'book', id }])}
+            onOpenTask={(id) => push({ name: 'task', id })}
+            onChanged={reload}
             onError={onError}
           />
         );

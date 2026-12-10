@@ -131,7 +131,7 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	} else {
 		logger.Printf("RESEND_API_KEY or EMAIL_FROM not set: emails are only logged")
 		channels = append(channels, &notify.LogChannel{Label: "email", Log: logger,
-			Want: func(u store.User) bool { return u.NotifyEmail && u.Email != "" }})
+			Want: func(u store.User) bool { return notify.EmailWhyNot(u) == "" }, Why: notify.EmailWhyNot})
 	}
 	taskSvc := &tasks.Service{Store: st, Notify: &notify.Dispatcher{Channels: channels, Log: logger}, BaseURL: cfg.BaseURL, Log: logger}
 

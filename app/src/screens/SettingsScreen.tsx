@@ -2,7 +2,7 @@
 // choices (saved on the server), push status on this phone, a test
 // notification, the PIN and biometrics, and signing out.
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Api, Me } from '../api';
 import { deviceTimeZone } from '../format';
@@ -74,7 +74,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
         : (pushState.detail ?? pushState.status);
 
   return (
-    <View style={{ flex: 1 }}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <Header title="Settings" onBack={onBack} />
       <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
         <ErrorText>{error}</ErrorText>
@@ -128,7 +128,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
         <Button kind="danger" title="Sign out of this phone" onPress={onSignOut} />
         <Hint style={{ marginTop: 16, textAlign: 'center' }}>Server {me?.server_version ?? ''}</Hint>
       </ScrollView>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -164,6 +164,7 @@ td form { margin: 0; }
 .num { text-align: right; }
 tr.disabled td { color: var(--muted); text-decoration: line-through; }
 tr.disabled td a { color: var(--muted); }
+tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 .families { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; }
 .families .row { margin-top: 0; }
 .families .row input { flex: 1; min-width: 0; }
@@ -173,9 +174,41 @@ tr.disabled td a { color: var(--muted); }
 .prose { max-width: 720px; }
 .prose li { margin-bottom: 4px; }
 
+.tests { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.tests > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.unsaved { align-self: center; color: var(--due); font-weight: 600; font-size: 0.9rem; }
+
 /* ---- health page ---- */
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margin: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 .ok-text { color: var(--ok); font-weight: 600; }
 .err-text { color: var(--err); font-weight: 600; }
+
+/* ---- recipe books ---- */
+.search { margin: 0 0 18px; }
+.search input { flex: 1; max-width: 420px; }
+.books { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 6px; }
+.books > li { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; box-shadow: var(--shadow); }
+.books summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; list-style: none; }
+.books summary::-webkit-details-marker { display: none; }
+.books summary::before { content: "▸"; color: var(--accent); width: 0.8em; }
+.books details[open] > summary::before { content: "▾"; }
+.books summary a { font-weight: 600; }
+.book-desc { margin: 6px 0 0 18px; white-space: pre-wrap; }
+.recipe-tree { margin: 6px 0 2px; padding-left: 18px; border-left: 2px solid var(--accent-tint); margin-left: 6px; }
+.recipe-tree li { list-style: none; padding: 2px 0 2px 10px; position: relative; }
+.recipe-tree li::before { content: ""; position: absolute; left: -2px; top: 0.85em; width: 8px; border-top: 2px solid var(--accent-tint); }
+.book-about { border-top: 0; padding-top: 0; }
+.recipes .task-main .title { font-weight: 600; }
+.recipe-notes { white-space: pre-wrap; }
+.add-to-book { margin-bottom: 20px; }
+
+/* ---- task search and upcoming timeframes ---- */
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; margin: 18px 0 10px; }
+.section-head h2 { margin: 0; }
+.frames { display: flex; flex-wrap: wrap; gap: 6px; }
+.frame { padding: 2px 12px; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; color: var(--fg); font-size: 0.9rem; }
+.frame:hover { background: var(--accent-tint); }
+.frame[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .frame[aria-current="true"] { color: #111618; } }

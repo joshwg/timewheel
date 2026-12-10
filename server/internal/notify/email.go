@@ -30,7 +30,9 @@ type Email struct {
 
 func (e *Email) Name() string { return "email" }
 
-func (e *Email) Wants(u store.User) bool { return u.NotifyEmail && u.Email != "" }
+func (e *Email) Wants(u store.User) bool { return EmailWhyNot(u) == "" }
+
+func (e *Email) WhyNot(u store.User) string { return EmailWhyNot(u) }
 
 var emailHTML = template.Must(template.New("email").Parse(`<!doctype html>
 <html><body style="font-family:system-ui,sans-serif;color:#1d2433;line-height:1.5">

@@ -41,6 +41,17 @@ type Push struct {
 func (p *Push) Name() string            { return "push" }
 func (p *Push) Wants(u store.User) bool { return u.NotifyPush }
 
+// WhyNot says why push can't reach u, or "" if it can.
+func (p *Push) WhyNot(u store.User) string {
+	if !u.NotifyPush {
+		return "app notifications are turned off"
+	}
+	if tokens, err := p.Store.PushTokens(u.ID); err != nil || len(tokens) == 0 {
+		return "no phone set up for app notifications"
+	}
+	return ""
+}
+
 type expoMessage struct {
 	To         []string       `json:"to"`
 	Title      string         `json:"title"`

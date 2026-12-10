@@ -177,21 +177,29 @@ func (s *Store) AddEvent(e Event) error {
 func (s *Store) CreateTask(t Task, by int64, now time.Time) (int64, error) {
 	var id int64
 	err := s.tx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT INTO tasks (owner_id, family_id, assignee_id, title, notes, repeat, every, weekdays, month_day,
-			month, time_of_day, start_date, timezone, reminder_max, reminder_interval_hours, paused, due_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			t.OwnerID, idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
-			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
-			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), ms(now), ms(now))
-		if err != nil {
-			return err
-		}
-		if id, err = res.LastInsertId(); err != nil {
-			return err
-		}
-		return addEvent(tx, Event{TaskID: id, UserID: &by, Kind: EventCreated, At: now})
+		var err error
+		id, err = insertTask(tx, t, by, now)
+		return err
 	})
 	return id, err
+}
+
+// insertTask adds a task and its "created" event inside a transaction.
+func insertTask(tx *sql.Tx, t Task, by int64, now time.Time) (int64, error) {
+	res, err := tx.Exec(`INSERT INTO tasks (owner_id, family_id, assignee_id, title, notes, repeat, every, weekdays, month_day,
+			month, time_of_day, start_date, timezone, reminder_max, reminder_interval_hours, paused, due_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		t.OwnerID, idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
+		t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
+		t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), ms(now), ms(now))
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	return id, addEvent(tx, Event{TaskID: id, UserID: &by, Kind: EventCreated, At: now})
 }
 
 // UpdateTask saves an edited task: its fields and a fresh state (an edit

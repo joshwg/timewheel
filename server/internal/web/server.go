@@ -61,7 +61,7 @@ type Server struct {
 }
 
 // pageNames are the templates rendered inside layout.html.
-var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health"}
+var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health", "books", "book"}
 
 // New builds the website's routes and templates.
 func New(cfg Config) (*Server, error) {
@@ -70,7 +70,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, Mux: http.NewServeMux(), started: time.Now()}
 	for _, name := range pageNames {
-		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/"+name+".html")
+		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}
@@ -103,11 +103,26 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /tasks/{id}/skip", s.user(s.skipTask))
 	m.HandleFunc("POST /tasks/{id}/pause", s.user(s.pauseTask))
 	m.HandleFunc("POST /tasks/{id}/delete", s.user(s.deleteTask))
+	m.HandleFunc("POST /tasks/{id}/book", s.user(s.addTaskToBook))
+
+	m.HandleFunc("GET /books", s.user(s.booksPage))
+	m.HandleFunc("POST /books", s.user(s.createBook))
+	m.HandleFunc("POST /books/import", s.user(s.importFile))
+	m.HandleFunc("GET /books/{id}", s.user(s.bookPage))
+	m.HandleFunc("POST /books/{id}", s.user(s.updateBook))
+	m.HandleFunc("POST /books/{id}/delete", s.user(s.deleteBook))
+	m.HandleFunc("GET /books/{id}/export", s.user(s.exportBook))
+	m.HandleFunc("POST /books/{id}/import", s.user(s.importBook))
+	m.HandleFunc("POST /books/{id}/on", s.user(s.bookOn))
+	m.HandleFunc("POST /books/{id}/recipes", s.user(s.addRecipe))
+	m.HandleFunc("POST /books/{id}/recipes/{rid}/delete", s.user(s.removeRecipe))
+	m.HandleFunc("POST /books/{id}/recipes/{rid}/on", s.user(s.recipeOn))
 
 	m.HandleFunc("GET /account", s.user(s.accountPage))
 	m.HandleFunc("POST /account/profile", s.user(s.saveProfile))
 	m.HandleFunc("POST /account/password", s.user(s.changePassword))
 	m.HandleFunc("POST /account/devices/{id}/delete", s.user(s.deleteDevice))
+	m.HandleFunc("POST /account/devices/{id}/on", s.user(s.deviceOn))
 	m.HandleFunc("POST /account/test", s.user(s.testNotification))
 
 	m.HandleFunc("GET /admin/users", s.admin(s.usersPage))
@@ -116,6 +131,8 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /admin/users/{id}", s.admin(s.updateUser))
 	m.HandleFunc("POST /admin/users/{id}/password", s.admin(s.resetPassword))
 	m.HandleFunc("POST /admin/users/{id}/delete", s.admin(s.deleteUser))
+	m.HandleFunc("POST /admin/users/{id}/devices/{did}/on", s.admin(s.adminDeviceOn))
+	m.HandleFunc("POST /admin/users/{id}/devices/{did}/delete", s.admin(s.adminDeleteDevice))
 	m.HandleFunc("GET /admin/families", s.admin(s.familiesPage))
 	m.HandleFunc("POST /admin/families", s.admin(s.createFamily))
 	m.HandleFunc("POST /admin/families/{id}", s.admin(s.renameFamily))
@@ -184,7 +201,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cross-site request refused", http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, config.HTTPMaxBody)
+	limit := int64(config.HTTPMaxBody)
+	if r.URL.Path == "/books/import" || r.URL.Path == "/api/v1/books/import" {
+		limit = bookImportBodyMax // a recipe book file
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	s.Mux.ServeHTTP(w, r)
 }
 
@@ -378,11 +399,19 @@ var messages = map[string]string{
 	"resumed":   "Resumed.",
 	"deleted":   "Deleted.",
 	"password":  "Password changed. Your other sessions and phones were signed out.",
-	"device":    "That phone was signed out.",
+	"device":    "That device was removed.",
+	"deviceon":  "That device is on again.",
+	"deviceoff": "That device is turned off: it can't use the account or get notifications.",
 	"user":      "User created.",
 	"family":    "Family created.",
 	"reset":     "Password set. That user's sessions and phones were signed out.",
 	"loggedout": "You're logged out.",
+	"book":      "Recipe book created. Add tasks to it below.",
+	"imported":  "Imported. Its tasks are paused: turn them on all at once or one at a time.",
+	"added":     "Added to the recipe book.",
+	"removed":   "Taken out of the book. Its task stays.",
+	"turnedon":  "Turned on.",
+	"turnedoff": "Paused.",
 }
 
 // render executes a page template; status is the HTTP status.
@@ -485,15 +514,23 @@ var funcs = template.FuncMap{
 	},
 	"timeOfDay": schedule.FormatTimeOfDay,
 	// row bundles a task with the time for the home page's row template.
-	"row":  func(t store.Task, now time.Time) rowData { return rowData{T: t, Now: now} },
-	"ptr":  func(t time.Time) *time.Time { return &t },
-	"list": func(v ...string) []string { return v },
+	"row": func(t store.Task, now time.Time) rowData { return rowData{T: t, Now: now} },
+	// devicesAt bundles devices with where their forms post, for the devices template.
+	"devicesAt": func(ds []store.Device, base string) devicesView { return devicesView{Devices: ds, Base: base} },
+	"ptr":       func(t time.Time) *time.Time { return &t },
+	"list":      func(v ...string) []string { return v },
 	"title": func(s string) string {
 		if s == "" {
 			return s
 		}
 		return strings.ToUpper(s[:1]) + s[1:]
 	},
+}
+
+// devicesView is what the devices template gets.
+type devicesView struct {
+	Devices []store.Device
+	Base    string
 }
 
 // rowData is what the home page's row template gets.

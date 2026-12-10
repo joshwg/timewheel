@@ -5,6 +5,8 @@
 //  - an empty time-zone field is filled with the browser's zone
 //  - the login page counts down a throttling wait
 //  - every password field gets a show/hide eye
+//  - forms with data-track-changes enable Save only once something
+//    changed, and warn before leaving the page with unsaved changes
 (function () {
   "use strict";
 
@@ -79,6 +81,55 @@
     show(false);
     wrap.appendChild(eye);
   });
+
+  // ---- unsaved changes ----
+  // A field counts as changed when it differs from the value the page was
+  // served with (defaultValue/defaultChecked), so the time-zone autofill
+  // above counts too. data-dirty marks a form showing a failed save.
+  const tracked = document.querySelectorAll("form[data-track-changes]");
+  let leaving = false;
+  const changed = function (form) {
+    if (form.hasAttribute("data-dirty")) return true;
+    return Array.prototype.some.call(form.elements, function (el) {
+      if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
+      if (el.tagName === "SELECT") {
+        return Array.prototype.some.call(el.options, function (o) { return o.selected !== o.defaultSelected; });
+      }
+      if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+        return el.type !== "hidden" && el.value !== el.defaultValue;
+      }
+      return false;
+    });
+  };
+  const anyChanged = function () {
+    return Array.prototype.some.call(tracked, changed);
+  };
+  tracked.forEach(function (form) {
+    const save = form.querySelector("[data-save]");
+    const note = form.querySelector("[data-unsaved-note]");
+    const update = function () {
+      const dirty = changed(form);
+      if (save) save.disabled = !dirty;
+      if (note) note.hidden = !dirty;
+      // Buttons that act on the saved settings wait for a save.
+      document.querySelectorAll("[data-needs-saved]").forEach(function (b) {
+        if (!b.hasAttribute("data-was-disabled")) b.setAttribute("data-was-disabled", b.disabled ? "1" : "0");
+        b.disabled = dirty || b.getAttribute("data-was-disabled") === "1";
+      });
+      document.querySelectorAll("[data-save-first]").forEach(function (p) { p.hidden = !dirty; });
+    };
+    form.addEventListener("input", update);
+    form.addEventListener("change", update);
+    form.addEventListener("submit", function () { leaving = true; });
+    update();
+  });
+  if (tracked.length) {
+    window.addEventListener("beforeunload", function (e) {
+      if (leaving || !anyChanged()) return;
+      e.preventDefault();
+      e.returnValue = ""; // older browsers need this to show the warning
+    });
+  }
 
   // ---- login cooldown ----
   const box = document.getElementById("cooldown");

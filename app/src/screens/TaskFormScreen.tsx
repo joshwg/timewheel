@@ -94,7 +94,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   const weekdays = form.weekdays ?? [];
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <Header title={editing ? 'Edit task' : 'New task'} onBack={onBack} />
       <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled">
         <ErrorText>{error}</ErrorText>

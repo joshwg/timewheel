@@ -9,9 +9,9 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
   - `schedule`: recurrence math only, with no database
   - `store`: SQLite schema, migrations and queries
   - `auth`: passwords, throttling, web sessions, device tokens, and profile validation
-  - `tasks`: task rules (access, input, complete/skip/pause) and the reminder loop. The website and the API both call it.
+  - `tasks`: task rules (access, input, complete/skip/pause, search and timeframes), recipe books (`books.go`), administrators acting for users (`admin.go`), and the reminder loop. The website and the API both call it.
   - `notify`: Expo push, Resend email, and a log-only fallback
-  - `web`: website pages, with templates and static files embedded
+  - `web`: website pages, with templates and static files embedded. `templates/partials.html` holds pieces shared by several pages.
   - `api`: the app's JSON API, mounted on the website's mux
 - `app/` is Expo SDK 57. **Read the v57 docs** before using an Expo API. Check the installed `.d.ts` files, and run `npx tsc --noEmit`, `npx expo export` and `npx expo-doctor`.
 

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "596820520059",
+    "project_id": "timewheel-5c5c5c",
+    "storage_bucket": "timewheel-5c5c5c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:596820520059:android:8a21490feebe37560906de",
+        "android_client_info": {
+          "package_name": "com.joshwg.timewheel"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA8U7Q3ic50AhHJ7pXjocQdXmsCDcy2M-o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

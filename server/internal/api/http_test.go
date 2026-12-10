@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -202,6 +204,31 @@ func TestHealthAndAssets(t *testing.T) {
 	}
 }
 
+// TestAccountTestButton checks the test button is disabled, with the
+// reason, when nothing could reach the user.
+func TestAccountTestButton(t *testing.T) {
+	e := newEnv(t)
+	res, _ := e.browser("ann").Get(e.srv.URL + "/account")
+	body, _ := io.ReadAll(res.Body)
+	for _, want := range []string{
+		`value="email" data-needs-saved disabled>Send a test email</button>`,
+		`value="sms" data-needs-saved disabled>Send a test text</button>`,
+		`value="push" data-needs-saved disabled>Send a test notification to the app</button>`,
+		"text messages aren&#39;t available yet",
+		"no phone set up for app notifications",
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("account page lacks %q:\n%s", want, body)
+		}
+	}
+	// A disabled button's channel is refused if posted anyway.
+	res, _ = e.browser("ann").PostForm(e.srv.URL+"/account/test", url.Values{"channel": {"push"}})
+	body, _ = io.ReadAll(res.Body)
+	if !strings.Contains(string(body), "Couldn&#39;t send the test app notification: no phone set up for app notifications.") {
+		t.Fatalf("posting a blocked test:\n%s", body)
+	}
+}
+
 func TestCrossSiteFormRefused(t *testing.T) {
 	e := newEnv(t)
 	ann := e.browser("ann")
@@ -313,3 +340,403 @@ func mustLoc(t *testing.T) *time.Location {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// TestRecipeBooks runs a recipe book through the website and the API:
+// made and filled on the website, found, imported and turned on by
+// someone outside the family in the app, exported and imported as a file.
+func TestRecipeBooks(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	post := func(c *http.Client, path string, v url.Values) (*http.Response, string) {
+		t.Helper()
+		res, err := c.PostForm(e.srv.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+	res, body := post(ann, "/tasks", url.Values{"title": {"Skim pool"}, "repeat": {"daily"}, "time": {"09:00"},
+		"timezone": {"America/Denver"}, "reminder_hours": {"24"}})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create task: %s %s", res.Status, body)
+	}
+	taskPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	res, body = post(ann, "/books", url.Values{"name": {"Pool care"}, "description": {"Summer jobs"}, "public": {"1"}})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create book: %s %s", res.Status, body)
+	}
+	bookPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	bookID := strings.TrimPrefix(bookPath, "/books/")
+
+	// Added from the task's page; a second time is refused.
+	if res, body = post(ann, taskPath+"/book", url.Values{"book": {bookID}}); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add to book: %s %s", res.Status, body)
+	}
+	if res, body = post(ann, taskPath+"/book", url.Values{"book": {bookID}}); res.StatusCode != http.StatusConflict ||
+		!strings.Contains(body, "already in Pool care") {
+		t.Fatalf("add twice: %s %s", res.Status, body)
+	}
+	// Same name again: refused, with the form refilled.
+	if res, body = post(ann, "/books", url.Values{"name": {"pool care"}}); res.StatusCode != http.StatusBadRequest ||
+		!strings.Contains(body, "already have a recipe book") {
+		t.Fatalf("duplicate book: %s %s", res.Status, body)
+	}
+	for _, p := range []string{"/books", "/books?q=pool", bookPath, taskPath} {
+		res, _ := ann.Get(e.srv.URL + p)
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || !strings.Contains(string(b), "Pool care") {
+			t.Fatalf("GET %s: %s\n%s", p, res.Status, b)
+		}
+		if p == "/books" && !strings.Contains(string(b), "<li>Skim pool</li>") {
+			t.Fatalf("book tree doesn't list its task:\n%s", b)
+		}
+	}
+
+	// Carl isn't in the family: in the app the book is public to him.
+	if _, err := web.CreateUser(e.auth, store.NewUser{Username: "carl", Timezone: "America/Denver"}, pw); err != nil {
+		t.Fatal(err)
+	}
+	token := e.appLogin("carl")
+	var list struct {
+		Mine, Public []api.BookJSON
+	}
+	if code := e.call("GET", "/api/v1/books?q=POOL", token, nil, &list); code != 200 || len(list.Mine) != 0 ||
+		len(list.Public) != 1 || !list.Public[0].CanImport || list.Public[0].Recipes[0].Title != "Skim pool" ||
+		list.Public[0].Recipes[0].State != "" {
+		t.Fatalf("app list: %d %+v", code, list)
+	}
+	var got struct{ Book api.BookJSON }
+	if code := e.call("POST", "/api/v1/books/"+bookID+"/import", token, nil, &got); code != 201 ||
+		got.Book.Public || !got.Book.CanEdit || got.Book.Recipes[0].State != "paused" {
+		t.Fatalf("app import: %d %+v", code, got)
+	}
+	mine := strconv.FormatInt(got.Book.ID, 10)
+	var dup map[string]string
+	if code := e.call("POST", "/api/v1/books/"+bookID+"/import", token, nil, &dup); code != 422 ||
+		!strings.Contains(dup["error"], "already have") {
+		t.Fatalf("second import: %d %v", code, dup)
+	}
+	rid := strconv.FormatInt(got.Book.Recipes[0].ID, 10)
+	if code := e.call("POST", "/api/v1/books/"+mine+"/recipes/"+rid+"/on", token, map[string]bool{"on": true}, &got); code != 200 ||
+		got.Book.Recipes[0].State != "on" {
+		t.Fatalf("turn on: %d %+v", code, got)
+	}
+	if code := e.call("POST", "/api/v1/books/"+mine+"/on", token, map[string]bool{"on": false}, &got); code != 200 ||
+		got.Book.Recipes[0].State != "paused" {
+		t.Fatalf("book off: %d %+v", code, got)
+	}
+
+	// Export from the website, then import the file as Bob: his family
+	// already has a "Pool care", so it is refused; renamed, it goes in.
+	res, _ = ann.Get(e.srv.URL + bookPath + "/export")
+	file, _ := io.ReadAll(res.Body)
+	if !strings.Contains(res.Header.Get("Content-Disposition"), `filename="pool-care.timewheel.json"`) ||
+		!strings.Contains(string(file), `"format": "timewheel-recipe-book"`) {
+		t.Fatalf("export: %s %q\n%s", res.Status, res.Header.Get("Content-Disposition"), file)
+	}
+	upload := func(c *http.Client, data []byte) (*http.Response, string) {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, _ := mw.CreateFormFile("file", "book.json")
+		_, _ = fw.Write(data)
+		mw.Close()
+		res, err := c.Post(e.srv.URL+"/books/import", mw.FormDataContentType(), &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return res, string(b)
+	}
+	bob := e.browser("bob")
+	if res, body = upload(bob, file); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "already have a recipe book") {
+		t.Fatalf("bob imports his family's book: %s %s", res.Status, body)
+	}
+	renamed := bytes.Replace(file, []byte(`"name": "Pool care"`), []byte(`"name": "Pool care 2"`), 1)
+	if res, body = upload(bob, renamed); res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("bob imports renamed book: %s %s", res.Status, body)
+	}
+	if res, body = upload(bob, []byte("not json")); res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t a Timewheel recipe book") {
+		t.Fatalf("bad file: %s %s", res.Status, body)
+	}
+}
+
+// pushTo registers a push token for an app login, so the fake Expo
+// service receives what is sent to that phone.
+func (e *env) pushTo(token, push string) {
+	e.t.Helper()
+	if code := e.call("PUT", "/api/v1/push-token", token, map[string]string{"push_token": push}, nil); code != 204 {
+		e.t.Fatalf("push token: %d", code)
+	}
+}
+
+// pushedTitle waits for one push and returns its title.
+func (e *env) pushedTitle() string {
+	e.t.Helper()
+	select {
+	case b := <-e.pushed:
+		var msgs []struct{ Title, Body string }
+		if err := json.Unmarshal(b, &msgs); err != nil || len(msgs) == 0 {
+			e.t.Fatalf("push body %s: %v", b, err)
+		}
+		return msgs[0].Title + ": " + msgs[0].Body
+	case <-time.After(5 * time.Second):
+		e.t.Fatal("no push sent")
+	}
+	return ""
+}
+
+// TestDevicesOnOff turns a phone off and on from the website.
+func TestDevicesOnOff(t *testing.T) {
+	e := newEnv(t)
+	phone := e.appLogin("ann")
+	tablet := e.appLogin("ann")
+	e.pushTo(phone, "ExponentPushToken[phone]")
+	e.pushTo(tablet, "ExponentPushToken[tablet]")
+	devices, _ := e.st.UserDevices(2)
+	if len(devices) != 2 {
+		t.Fatalf("devices = %+v", devices)
+	}
+	var phoneID int64
+	for _, d := range devices {
+		if d.PushToken == "ExponentPushToken[phone]" {
+			phoneID = d.ID
+		}
+	}
+	ann := e.browser("ann")
+	off := func(c *http.Client, path string, on string) int {
+		res, err := c.PostForm(e.srv.URL+path, url.Values{"on": {on}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode
+	}
+	if code := off(ann, fmt.Sprintf("/account/devices/%d/on", phoneID), "0"); code != http.StatusSeeOther {
+		t.Fatalf("turn off: %d", code)
+	}
+	var out map[string]string
+	if code := e.call("GET", "/api/v1/tasks", phone, nil, &out); code != http.StatusForbidden || !strings.Contains(out["error"], "turned off") {
+		t.Fatalf("turned-off phone: %d %v", code, out)
+	}
+	if code := e.call("GET", "/api/v1/tasks", tablet, nil, nil); code != 200 {
+		t.Fatalf("tablet: %d", code)
+	}
+	if toks, _ := e.st.PushTokens(2); len(toks) != 1 || toks[0] != "ExponentPushToken[tablet]" {
+		t.Fatalf("push tokens with the phone off = %v", toks)
+	}
+	res, _ := ann.Get(e.srv.URL + "/account")
+	if b, _ := io.ReadAll(res.Body); !strings.Contains(string(b), "Off (device turned off)") {
+		t.Fatalf("account page doesn't show the phone off:\n%s", b)
+	}
+	// Bob can't touch Ann's devices.
+	if code := off(e.browser("bob"), fmt.Sprintf("/account/devices/%d/on", phoneID), "1"); code != http.StatusNotFound {
+		t.Fatalf("bob turning on ann's phone: %d", code)
+	}
+	// The administrator turns it back on: Ann is told, on her tablet.
+	if code := off(e.browser("admin"), fmt.Sprintf("/admin/users/2/devices/%d/on", phoneID), "1"); code != http.StatusSeeOther {
+		t.Fatalf("admin turn on: %d", code)
+	}
+	if got := e.pushedTitle(); !strings.Contains(got, "An administrator changed your Timewheel") || !strings.Contains(got, "back on") {
+		t.Fatalf("ann was told %q", got)
+	}
+	if code := e.call("GET", "/api/v1/tasks", phone, nil, nil); code != 200 {
+		t.Fatalf("phone back on: %d", code)
+	}
+}
+
+// TestAdminActsForUser has the administrator make, edit and delete a
+// user's task and book; the user is told each time, but not of changes
+// made by their own family.
+func TestAdminActsForUser(t *testing.T) {
+	e := newEnv(t)
+	phone := e.appLogin("ann")
+	e.pushTo(phone, "ExponentPushToken[ann]")
+	admin := e.browser("admin")
+	post := func(c *http.Client, path string, v url.Values) *http.Response {
+		t.Helper()
+		res, err := c.PostForm(e.srv.URL+path, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != http.StatusSeeOther {
+			b, _ := io.ReadAll(res.Body)
+			t.Fatalf("POST %s: %s\n%s", path, res.Status, b)
+		}
+		return res
+	}
+	for _, p := range []string{"/admin/users/2", "/tasks/new?for=2"} {
+		res, _ := admin.Get(e.srv.URL + p)
+		if b, _ := io.ReadAll(res.Body); res.StatusCode != 200 || !strings.Contains(string(b), "Ann") {
+			t.Fatalf("GET %s: %s", p, res.Status)
+		}
+	}
+	res := post(admin, "/tasks", url.Values{"for": {"2"}, "title": {"Water plants"}, "repeat": {"daily"}, "time": {"08:00"},
+		"shared": {"1"}, "reminder_hours": {"24"}})
+	taskPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	id, _ := strconv.ParseInt(strings.TrimPrefix(taskPath, "/tasks/"), 10, 64)
+	task, _ := e.st.Task(id)
+	if task.OwnerID != 2 || task.FamilyName != "Smiths" {
+		t.Fatalf("task made for ann = %+v", task)
+	}
+	if got := e.pushedTitle(); !strings.Contains(got, "created the task “Water plants”") {
+		t.Fatalf("ann was told %q", got)
+	}
+	res, _ = admin.Get(e.srv.URL + taskPath + "/edit")
+	if b, _ := io.ReadAll(res.Body); !strings.Contains(string(b), "acting as an administrator") {
+		t.Fatalf("edit form doesn't say whose task it is:\n%s", b)
+	}
+	post(admin, taskPath, url.Values{"title": {"Water the plants"}, "repeat": {"daily"}, "time": {"08:00"}, "shared": {"1"},
+		"reminder_hours": {"24"}})
+	if task, _ = e.st.Task(id); task.Title != "Water the plants" || task.FamilyID == nil {
+		t.Fatalf("edited task = %+v", task)
+	}
+	if got := e.pushedTitle(); !strings.Contains(got, "edited the task") {
+		t.Fatalf("ann was told %q", got)
+	}
+
+	// A book for Ann, with her task in it.
+	res = post(admin, "/books", url.Values{"for": {"2"}, "name": {"Garden"}})
+	bookPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	if got := e.pushedTitle(); !strings.Contains(got, "created the recipe book “Garden”") {
+		t.Fatalf("ann was told %q", got)
+	}
+	post(admin, bookPath+"/recipes", url.Values{"task": {strconv.FormatInt(id, 10)}})
+	if got := e.pushedTitle(); !strings.Contains(got, "added “Water the plants”") {
+		t.Fatalf("ann was told %q", got)
+	}
+
+	// Bob is family: his changes aren't reported to Ann.
+	post(e.browser("bob"), taskPath+"/pause", url.Values{"paused": {"1"}})
+	post(admin, taskPath+"/delete", nil)
+	if got := e.pushedTitle(); !strings.Contains(got, "deleted the task") {
+		t.Fatalf("ann was told %q (bob's pause should not have been reported)", got)
+	}
+	// Not an administrator: no making things for others.
+	res, _ = e.browser("bob").PostForm(e.srv.URL+"/tasks", url.Values{"for": {"2"}, "title": {"x"}, "repeat": {"daily"}, "time": {"08:00"}})
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("bob making a task for ann: %s", res.Status)
+	}
+}
+
+// TestFamilyOfTwo: Ann and Bob share a family. Through the website and
+// the app, each sees the other's shared tasks and books but not private
+// tasks, search and the upcoming timeframes work for both, and a task
+// assigned to Bob shows up for him.
+func TestFamilyOfTwo(t *testing.T) {
+	e := newEnv(t)
+	ann, bob := e.browser("ann"), e.browser("bob")
+	annApp, bobApp := e.appLogin("ann"), e.appLogin("bob")
+	den, _ := time.LoadLocation("America/Denver")
+	tomorrow := time.Now().In(den).AddDate(0, 0, 1).Format("2006-01-02")
+
+	mk := func(token string, in map[string]any) api.TaskJSON {
+		t.Helper()
+		var out struct{ Task api.TaskJSON }
+		if code := e.call("POST", "/api/v1/tasks", token, in, &out); code != 201 {
+			t.Fatalf("create %v: %d", in["title"], code)
+		}
+		return out.Task
+	}
+	shared := mk(annApp, map[string]any{"title": "Water the plants", "repeat": "once", "time": "09:00", "start": tomorrow,
+		"shared": true, "assignee_id": 3, "reminder_interval_hours": 24})
+	private := mk(annApp, map[string]any{"title": "Water diary", "repeat": "daily", "time": "21:00", "reminder_interval_hours": 24})
+	bobs := mk(bobApp, map[string]any{"title": "Mow lawn", "repeat": "weekly", "time": "10:00", "shared": true, "reminder_interval_hours": 24})
+
+	// Bob's app list: the shared task (assigned to him) and his own, not Ann's private one.
+	var list struct{ Tasks []api.TaskJSON }
+	e.call("GET", "/api/v1/tasks", bobApp, nil, &list)
+	titles := map[string]api.TaskJSON{}
+	for _, x := range list.Tasks {
+		titles[x.Title] = x
+	}
+	if len(list.Tasks) != 2 || titles["Water the plants"].AssigneeName != "Bob" || titles["Mow lawn"].ID != bobs.ID {
+		t.Fatalf("bob's tasks = %+v", list.Tasks)
+	}
+	if code := e.call("GET", fmt.Sprintf("/api/v1/tasks/%d", private.ID), bobApp, nil, nil); code != 404 {
+		t.Fatalf("bob reading ann's private task: %d", code)
+	}
+	if res, _ := bob.Get(fmt.Sprintf("%s/tasks/%d", e.srv.URL, private.ID)); res.StatusCode != 404 {
+		t.Fatalf("bob's browser on ann's private task: %s", res.Status)
+	}
+
+	page := func(c *http.Client, path string) string {
+		t.Helper()
+		res, err := c.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 {
+			t.Fatalf("GET %s: %s", path, res.Status)
+		}
+		return string(b)
+	}
+	// Search: "water" finds both of Ann's for her, only the shared one for Bob.
+	if b := page(ann, "/?q=WATER"); !strings.Contains(b, "Water the plants") || !strings.Contains(b, "Water diary") || strings.Contains(b, "Mow lawn") {
+		t.Fatalf("ann searching water:\n%s", b)
+	}
+	if b := page(bob, "/?q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
+		t.Fatalf("bob searching water:\n%s", b)
+	}
+	if b := page(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task has “zzz” in its name") {
+		t.Fatalf("search with no match:\n%s", b)
+	}
+	// Timeframes: the plants are tomorrow.
+	if b := page(bob, "/?when=today"); strings.Contains(b, "Water the plants") {
+		t.Fatalf("today lists tomorrow's task:\n%s", b)
+	}
+	for _, when := range []string{"tomorrow", "week", ""} {
+		if b := page(bob, "/?when="+when); !strings.Contains(b, "Water the plants") {
+			t.Fatalf("when=%s misses tomorrow's task", when)
+		}
+	}
+	if b := page(bob, "/?q=water&when=tomorrow"); !strings.Contains(b, `href="/?q=water&amp;when=week"`) {
+		t.Fatalf("timeframe buttons drop the search:\n%s", b)
+	}
+
+	// Bob edits and completes Ann's shared task; he can't delete it.
+	edit := shared.Input
+	edit.Title = "Water all the plants"
+	var got struct{ Task api.TaskJSON }
+	if code := e.call("PUT", fmt.Sprintf("/api/v1/tasks/%d", shared.ID), bobApp, edit, &got); code != 200 ||
+		got.Task.Title != "Water all the plants" || got.Task.OwnerName != "Ann" || !got.Task.Shared {
+		t.Fatalf("bob editing: %d %+v", code, got.Task)
+	}
+	if code := e.call("DELETE", fmt.Sprintf("/api/v1/tasks/%d", shared.ID), bobApp, nil, nil); code != 403 {
+		t.Fatalf("bob deleting ann's task: %d", code)
+	}
+	if code := e.call("POST", fmt.Sprintf("/api/v1/tasks/%d/complete", shared.ID), bobApp, map[string]string{"note": "done"}, &got); code != 200 ||
+		got.Task.Status != "finished" {
+		t.Fatalf("bob completing: %d %+v", code, got.Task)
+	}
+	if b := page(ann, fmt.Sprintf("/tasks/%d", shared.ID)); !strings.Contains(b, "Bob") || !strings.Contains(b, "done") {
+		t.Fatalf("ann's view of the history:\n%s", b)
+	}
+
+	// Books are the family's: Bob's book is in Ann's list, and its name is taken for her.
+	var book struct{ Book api.BookJSON }
+	if code := e.call("POST", "/api/v1/books", bobApp, map[string]any{"name": "Yard"}, &book); code != 201 {
+		t.Fatalf("bob's book: %d", code)
+	}
+	if code := e.call("POST", fmt.Sprintf("/api/v1/books/%d/recipes", book.Book.ID), annApp, map[string]int64{"task_id": bobs.ID}, &book); code != 200 ||
+		len(book.Book.Recipes) != 1 || book.Book.Recipes[0].State != "on" || book.Book.CanDelete {
+		t.Fatalf("ann adding bob's task to bob's book: %d %+v", code, book.Book)
+	}
+	var books struct{ Mine, Public []api.BookJSON }
+	e.call("GET", "/api/v1/books", annApp, nil, &books)
+	if len(books.Mine) != 1 || books.Mine[0].Name != "Yard" || books.Mine[0].CanImport {
+		t.Fatalf("ann's books = %+v", books)
+	}
+	var fail map[string]string
+	if code := e.call("POST", "/api/v1/books", annApp, map[string]any{"name": "YARD"}, &fail); code != 422 {
+		t.Fatalf("ann reusing the name: %d %v", code, fail)
+	}
+	if code := e.call("DELETE", fmt.Sprintf("/api/v1/books/%d", book.Book.ID), annApp, nil, nil); code != 403 {
+		t.Fatalf("ann deleting bob's book: %d", code)
+	}
+	select {
+	case b := <-e.pushed:
+		t.Fatalf("family changes sent a push: %s", b)
+	default:
+	}
+}

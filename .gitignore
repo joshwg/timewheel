@@ -2,10 +2,37 @@
 /bin/
 /data/
 /dist/
-.env
 *.db
 *.db-wal
 *.db-shm
+
+# secrets, anywhere in the repo: never commit
+# - settings files (development .env, the server's timewheel.env);
+#   the documented *.example copies stay
+.env
+.env.*
+*.env
+!*.example
+# - Google/Firebase service account keys (the FCM key uploaded to Expo)
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+# - EAS local build credentials (credentials.json and its keystores)
+credentials.json
+/app/credentials/
+# - private keys, certificates and signing stores
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+# - anything put in a secrets folder
+secrets/
+# Not a secret, and EAS must upload it: app/google-services.json, the
+# Firebase client config built into the Android app.
 
 # old binaries from the first version
 /timewheel

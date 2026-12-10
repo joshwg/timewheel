@@ -4,7 +4,7 @@
 <section class="card">
   <h2>Profile and notifications</h2>
   {{$p := .Data.Profile}}
-  <form method="post" action="/account/profile">
+  <form method="post" action="/account/profile" data-track-changes{{if .Data.Unsaved}} data-dirty{{end}}>
     <p class="hint">Username: <strong>{{.User.Username}}</strong>{{with .User.FamilyName}} · Family: <strong>{{.}}</strong>{{end}}</p>
     <label>Name <input name="display_name" value="{{$p.DisplayName}}" maxlength="60"></label>
     <label>Email <input name="email" type="email" value="{{$p.Email}}" maxlength="254" autocomplete="email"></label>
@@ -16,11 +16,17 @@
     </label>
     <label class="inline"><input type="checkbox" name="notify_push" value="1"{{if $p.NotifyPush}} checked{{end}}> Push notifications to my phones</label>
     <label class="inline"><input type="checkbox" name="notify_email" value="1"{{if $p.NotifyEmail}} checked{{end}}> Email reminders</label>
-    <div class="row"><button>Save</button></div>
+    <div class="row"><button data-save>Save</button> <span class="unsaved" data-unsaved-note hidden>Unsaved changes</span></div>
   </form>
-  <form method="post" action="/account/test" class="row">
-    <button class="ghost">Send me a test notification</button>
+  <form method="post" action="/account/test" class="tests">
+    {{range .Data.Tests}}
+    <div>
+      <button class="ghost" name="channel" value="{{.Kind}}" data-needs-saved{{if .Blocked}} disabled{{end}}>{{.Label}}</button>
+      {{with .Blocked}}<span class="hint">{{.}}</span>{{end}}
+    </div>
+    {{end}}
   </form>
+  <p class="hint" data-save-first hidden>Save your changes first: the tests use your saved settings.</p>
 </section>
 <section class="card">
   <h2>Change password</h2>
@@ -35,19 +41,8 @@
 </section>
 </div>
 <section class="card">
-  <h2>Phones</h2>
-  {{if .Data.Devices}}
-  <div class="scroll"><table>
-    <thead><tr><th>Name</th><th>Platform</th><th>Push</th><th>Signed in</th><th>Last used</th><th></th></tr></thead>
-    <tbody>
-    {{range .Data.Devices}}
-    <tr><td>{{.Name}}</td><td>{{.Platform}}</td><td>{{if .PushToken}}On{{else}}<span class="hint">Off</span>{{end}}</td>
-      <td>{{date .CreatedAt}}</td><td>{{relative (ptr .LastSeenAt)}}</td>
-      <td><form method="post" action="/account/devices/{{.ID}}/delete" data-confirm="Sign out {{.Name}}?"><button class="ghost small">Sign out</button></form></td></tr>
-    {{end}}
-    </tbody>
-  </table></div>
-  {{else}}<p class="hint">No phones yet. Install the Timewheel app and log in with your username and password.</p>{{end}}
+  <h2>Phones and tablets</h2>
+  {{template "devices" (devicesAt .Data.Devices "/account")}}
 </section>
 {{with .Data.Members}}
 <section class="card">

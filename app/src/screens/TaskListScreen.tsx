@@ -1,14 +1,15 @@
 // TaskListScreen is the home screen: what is due now (with a Done button),
 // what is coming up, and paused or finished tasks.
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { Api, Task } from '../api';
 import { REFRESH_EVERY_MS } from '../config';
+import { matches, TIMEFRAMES, type Timeframe, within } from '../filters';
 import { relative, when } from '../format';
 import { dismissTask } from '../notifications';
 import { useTheme } from '../theme';
-import { Button, ErrorText, Header, Hint, statusColor } from '../ui';
+import { Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
 
 type Props = {
   api: Api;
@@ -19,15 +20,18 @@ type Props = {
   onOpen: (id: number) => void;
   onNew: () => void;
   onSettings: () => void;
+  onBooks: () => void;
   onError: (err: unknown) => void;
 };
 
-export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettings, onError }: Props) {
+export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettings, onBooks, onError }: Props) {
   const t = useTheme();
   const [list, setList] = useState<Task[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [q, setQ] = useState('');
+  const [frame, setFrame] = useState<Timeframe>('');
 
   const load = useCallback(async () => {
     try {
@@ -65,23 +69,32 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
     }
   };
 
-  const due = list?.filter((x) => x.status === 'due' || x.status === 'overdue') ?? [];
-  const upcoming = list?.filter((x) => x.status === 'upcoming') ?? [];
-  const inactive = list?.filter((x) => x.status === 'paused' || x.status === 'finished') ?? [];
+  const found = list?.filter((x) => matches(x, q)) ?? [];
+  const due = found.filter((x) => x.status === 'due' || x.status === 'overdue');
+  const upcoming = found.filter((x) => x.status === 'upcoming' && within(x, frame));
+  const inactive = found.filter((x) => x.status === 'paused' || x.status === 'finished');
+  const narrowed = q.trim() !== '' || frame !== '';
+  // Upcoming stays (with its timeframe chips) while the list is narrowed,
+  // so a timeframe with nothing in it can be changed back.
   const sections = [
-    { title: 'Due now', data: due, tone: t.due },
-    { title: 'Upcoming', data: upcoming, tone: t.fg },
-    { title: 'Paused and finished', data: inactive, tone: t.muted },
-  ].filter((s) => s.data.length > 0);
+    { key: 'due', title: 'Due now', data: due, tone: t.due },
+    { key: 'upcoming', title: 'Upcoming', data: upcoming, tone: t.fg },
+    { key: 'inactive', title: 'Paused and finished', data: inactive, tone: t.muted },
+  ].filter((s) => s.data.length > 0 || (s.key === 'upcoming' && narrowed));
 
   return (
     <View style={{ flex: 1 }}>
       <Header
         title="Tasks"
         right={
-          <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} hitSlop={12}>
-            <Text style={{ color: t.accent, fontSize: 16 }}>Settings</Text>
-          </Pressable>
+          <View style={styles.headerLinks}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Recipe books" onPress={onBooks} hitSlop={12}>
+              <Text style={{ color: t.accent, fontSize: 16 }}>Books</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} hitSlop={12}>
+              <Text style={{ color: t.accent, fontSize: 16 }}>Settings</Text>
+            </Pressable>
+          </View>
         }
       />
       <SectionList
@@ -93,6 +106,19 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
           <>
             {banner ? <Text style={[styles.banner, { backgroundColor: t.accentTint, color: t.accent }]}>{banner}</Text> : null}
             <ErrorText>{error}</ErrorText>
+            {list && list.length > 0 ? (
+              <TextInput
+                value={q}
+                onChangeText={setQ}
+                placeholder="Task name contains…"
+                placeholderTextColor={t.muted}
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                returnKeyType="search"
+                accessibilityLabel="Search tasks by name"
+                style={[styles.search, { color: t.fg, backgroundColor: t.card, borderColor: t.line }]}
+              />
+            ) : null}
           </>
         }
         ListEmptyComponent={
@@ -106,8 +132,23 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
           )
         }
         renderSectionHeader={({ section }) => (
-          <Text style={[styles.section, { color: section.tone }]}>{section.title}</Text>
+          <>
+            <Text style={[styles.section, { color: section.tone }]}>{section.title}</Text>
+            {section.key === 'upcoming' ? (
+              <View style={styles.frames}>
+                {TIMEFRAMES.map((f) => (
+                  <Chip key={f.key} label={f.label} on={frame === f.key} onPress={() => setFrame(f.key)} />
+                ))}
+              </View>
+            ) : null}
+            {section.key === 'upcoming' && section.data.length === 0 ? (
+              <Hint style={{ marginTop: 0, marginBottom: 8 }}>
+                {q.trim() ? 'No upcoming task matches.' : 'Nothing coming up in this timeframe.'}
+              </Hint>
+            ) : null}
+          </>
         )}
+        stickySectionHeadersEnabled={false}
         renderItem={({ item }) => (
           <Pressable
             onPress={() => onOpen(item.id)}
@@ -163,6 +204,9 @@ export function TaskListScreen({ api, reloadKey, banner, onOpen, onNew, onSettin
 
 const styles = StyleSheet.create({
   list: { padding: 14, paddingBottom: 100 },
+  headerLinks: { flexDirection: 'row', gap: 18 },
+  search: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16, marginBottom: 4 },
+  frames: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4 },
   banner: { padding: 10, borderRadius: 8, marginBottom: 10, overflow: 'hidden' },
   section: { fontSize: 15, fontWeight: '700', marginTop: 10, marginBottom: 8 },
   row: {

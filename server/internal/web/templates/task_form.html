@@ -1,8 +1,10 @@
 {{define "content"}}
 {{$in := .Data.In}}
 <p class="crumbs"><a href="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/{{end}}">← Back</a></p>
-<h1>{{.Title}}</h1>
+<h1>{{.Title}}{{with .Data.For}} <small class="hint">for {{.Name}}</small>{{end}}</h1>
+{{with .Data.For}}<p class="msg admin-note">You're acting as an administrator: {{.Name}} will be notified of this change.</p>{{end}}
 <form method="post" action="{{if .Data.ID}}/tasks/{{.Data.ID}}{{else}}/tasks{{end}}" class="card task-form" id="task-form">
+  {{if not .Data.ID}}{{with .Data.For}}<input type="hidden" name="for" value="{{.ID}}">{{end}}{{end}}
   <label>Title <input name="title" value="{{$in.Title}}" maxlength="120" required autofocus placeholder="e.g. Change the furnace filter"></label>
   <label>Notes <small class="hint">(optional, included in notifications)</small>
     <textarea name="notes" rows="3" maxlength="2000">{{$in.Notes}}</textarea></label>
@@ -64,7 +66,7 @@
     {{if .Data.OwnerOnly}}<input type="hidden" name="shared" value="1">
     <p class="hint">This is a shared family task.</p>
     {{else}}
-    <label class="inline"><input type="checkbox" name="shared" value="1" id="shared"{{if $in.Shared}} checked{{end}}> Share with my family</label>
+    <label class="inline"><input type="checkbox" name="shared" value="1" id="shared"{{if $in.Shared}} checked{{end}}> Share with {{if .Data.For}}their{{else}}my{{end}} family</label>
     {{end}}
     <label data-shared>Notify
       <select name="assignee">

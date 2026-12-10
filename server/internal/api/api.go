@@ -50,6 +50,18 @@ func (a *API) Register(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/tasks/{id}/complete", a.device(a.completeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/skip", a.device(a.skipTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/pause", a.device(a.pauseTask))
+	m.HandleFunc("GET /api/v1/books", a.device(a.listBooks))
+	m.HandleFunc("POST /api/v1/books", a.device(a.createBook))
+	m.HandleFunc("POST /api/v1/books/import", a.device(a.importFile))
+	m.HandleFunc("GET /api/v1/books/{id}", a.device(a.getBook))
+	m.HandleFunc("PUT /api/v1/books/{id}", a.device(a.updateBook))
+	m.HandleFunc("DELETE /api/v1/books/{id}", a.device(a.deleteBook))
+	m.HandleFunc("GET /api/v1/books/{id}/export", a.device(a.exportBook))
+	m.HandleFunc("POST /api/v1/books/{id}/import", a.device(a.importBook))
+	m.HandleFunc("POST /api/v1/books/{id}/on", a.device(a.bookOn))
+	m.HandleFunc("POST /api/v1/books/{id}/recipes", a.device(a.addRecipe))
+	m.HandleFunc("DELETE /api/v1/books/{id}/recipes/{rid}", a.device(a.removeRecipe))
+	m.HandleFunc("POST /api/v1/books/{id}/recipes/{rid}/on", a.device(a.recipeOn))
 }
 
 // ---- plumbing ----
@@ -78,12 +90,27 @@ func (a *API) device(next http.HandlerFunc) http.HandlerFunc {
 		if errors.Is(err, auth.ErrNoSession) {
 			writeError(w, http.StatusUnauthorized, "this phone is signed out; log in again")
 			return
+		} else if errors.Is(err, auth.ErrDeviceOff) {
+			// Signing out still works, so the phone can be handed on.
+			if r.URL.Path == "/api/v1/logout" {
+				next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, caller{d, u})))
+				return
+			}
+			writeError(w, http.StatusForbidden, upperFirst(err.Error())+".")
+			return
 		} else if err != nil {
 			a.serverError(w, err)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, caller{d, u})))
 	}
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

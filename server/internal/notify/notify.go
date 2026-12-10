@@ -34,10 +34,83 @@ type Channel interface {
 	Send(ctx context.Context, u store.User, m Message) (int, error)
 }
 
+// Explainer is a Channel that can say why it doesn't reach a user (it
+// doesn't want them, or delivered nothing), for "nothing sent" notes.
+type Explainer interface {
+	WhyNot(u store.User) string
+}
+
+// EmailWhyNot says why email can't reach u, or "" if it can.
+func EmailWhyNot(u store.User) string {
+	switch {
+	case u.Email == "":
+		return "no email address to send to"
+	case !u.NotifyEmail:
+		return "email reminders are turned off"
+	}
+	return ""
+}
+
 // Dispatcher sends messages over a set of channels.
 type Dispatcher struct {
 	Channels []Channel
 	Log      *log.Logger
+}
+
+// Channel kinds, for sending on one channel only (test messages).
+const (
+	KindPush  = "push"
+	KindEmail = "email"
+	KindSMS   = "sms"
+)
+
+// kind is a channel's kind: its name, or for a LogChannel the label of the
+// channel it stands in for.
+func kind(c Channel) string {
+	if l, ok := c.(*LogChannel); ok {
+		return l.Label
+	}
+	return c.Name()
+}
+
+// WhyNotVia says why the channel of kind k can't reach u, or "" if it can.
+func (d *Dispatcher) WhyNotVia(u store.User, k string) string {
+	for _, c := range d.Channels {
+		if kind(c) != k {
+			continue
+		}
+		if _, logOnly := c.(*LogChannel); logOnly {
+			return k + " isn't set up on this server yet"
+		}
+		if e, ok := c.(Explainer); ok {
+			if r := e.WhyNot(u); r != "" {
+				return r
+			}
+		}
+		if !c.Wants(u) {
+			return "turned off"
+		}
+		return ""
+	}
+	if k == KindSMS {
+		return "text messages aren't available yet"
+	}
+	return "not set up on this server"
+}
+
+// SendVia delivers m to u on the channel of kind k only, and returns how
+// many deliveries it made. Check WhyNotVia first.
+func (d *Dispatcher) SendVia(ctx context.Context, u store.User, k string, m Message) (int, error) {
+	for _, c := range d.Channels {
+		if kind(c) == k {
+			n, err := c.Send(ctx, u, m)
+			if err != nil {
+				d.Log.Printf("notify %s via %s: %v", u.Username, c.Name(), err)
+			}
+			return n, err
+		}
+	}
+	return 0, fmt.Errorf("no %s channel", k)
 }
 
 // Send delivers m to each user over each channel they want, and returns a
@@ -46,12 +119,23 @@ type Dispatcher struct {
 func (d *Dispatcher) Send(ctx context.Context, users []store.User, m Message) string {
 	var parts []string
 	for _, u := range users {
-		var got []string
+		var got, why []string
+		explain := func(c Channel) {
+			if e, ok := c.(Explainer); ok {
+				if r := e.WhyNot(u); r != "" {
+					why = append(why, r)
+				}
+			}
+		}
 		for _, c := range d.Channels {
 			if !c.Wants(u) {
+				explain(c)
 				continue
 			}
 			n, err := c.Send(ctx, u, m)
+			if err == nil && n == 0 {
+				explain(c)
+			}
 			switch {
 			case err != nil:
 				d.Log.Printf("notify %s via %s: %v", u.Username, c.Name(), err)
@@ -63,7 +147,10 @@ func (d *Dispatcher) Send(ctx context.Context, users []store.User, m Message) st
 			}
 		}
 		if len(got) == 0 {
-			got = []string{"no channel"}
+			got = []string{"nothing sent"}
+			if len(why) > 0 {
+				got[0] += " (" + strings.Join(why, "; ") + ")"
+			}
 		}
 		parts = append(parts, u.Name()+": "+strings.Join(got, ", "))
 	}
@@ -77,6 +164,15 @@ type LogChannel struct {
 	Log   *log.Logger
 	// Want picks the users this channel stands in for.
 	Want func(store.User) bool
+	// Why, if set, says why it skips a user (see Explainer).
+	Why func(store.User) string
+}
+
+func (c *LogChannel) WhyNot(u store.User) string {
+	if c.Why == nil {
+		return ""
+	}
+	return c.Why(u)
 }
 
 func (c *LogChannel) Name() string            { return c.Label + " (log only)" }

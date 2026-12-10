@@ -1,0 +1,64 @@
+{{define "bookTree"}}
+<ul class="books">
+{{range .}}
+  <li>
+    <details>
+      <summary>
+        <a href="/books/{{.Book.ID}}">{{.Book.Name}}</a>
+        <small class="hint">{{.Book.RecipeCount}} task{{if ne .Book.RecipeCount 1}}s{{end}} · {{if .Book.FamilyName}}{{.Book.FamilyName}}{{else}}{{.Book.OwnerName}}{{end}}</small>
+        {{if .Book.Public}}<span class="badge">Public</span>{{end}}
+      </summary>
+      {{with .Book.Description}}<p class="hint book-desc">{{.}}</p>{{end}}
+      <ul class="recipe-tree">
+        {{range .Recipes}}<li>{{.Title}}</li>{{else}}<li class="hint">No tasks yet.</li>{{end}}
+      </ul>
+    </details>
+  </li>
+{{end}}
+</ul>
+{{end}}
+
+{{define "content"}}
+<div class="page-head">
+  <h1>Recipe books</h1>
+</div>
+<form method="get" action="/books" class="row search" role="search">
+  <input type="search" name="q" value="{{.Data.Q}}" placeholder="Book name contains…" aria-label="Search recipe books by name">
+  <button class="ghost">Search</button>
+  {{if .Data.Q}}<a href="/books">Clear</a>{{end}}
+</form>
+
+<section>
+  <h2>Your books</h2>
+  {{if .Data.Mine}}{{template "bookTree" .Data.Mine}}
+  {{else if .Data.Q}}<p class="hint">None of your books has “{{.Data.Q}}” in its name.</p>
+  {{else}}<p class="hint">No recipe books yet. A book is a set of tasks you can share, export and import.</p>{{end}}
+</section>
+
+<section>
+  <h2>Public books</h2>
+  {{if .Data.Public}}{{template "bookTree" .Data.Public}}
+  {{else if .Data.Q}}<p class="hint">No public book has “{{.Data.Q}}” in its name.</p>
+  {{else}}<p class="hint">Nobody else has made a book public yet.</p>{{end}}
+</section>
+
+<div class="grid2">
+<section class="card">
+  <h2>New book</h2>
+  <form method="post" action="/books">
+    <label>Name <input name="name" value="{{.Data.New.Name}}" maxlength="80" required></label>
+    <label>Description <small class="hint">(optional)</small> <textarea name="description" rows="2" maxlength="1000">{{.Data.New.Description}}</textarea></label>
+    <label class="inline"><input type="checkbox" name="public" value="1"{{if .Data.New.Public}} checked{{end}}> Public: anyone can find and import it</label>
+    <button>Create</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Import a book</h2>
+  <p class="hint">Import a file exported from Timewheel. You get your own copy of the book and a task for every recipe in it, all paused until you turn them on.</p>
+  <form method="post" action="/books/import" enctype="multipart/form-data">
+    <label>Book file <input type="file" name="file" accept=".json,application/json" required></label>
+    <button>Import</button>
+  </form>
+</section>
+</div>
+{{end}}

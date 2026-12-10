@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -19,22 +20,52 @@ type homeData struct {
 	Due      []store.Task // announced or overdue
 	Upcoming []store.Task
 	Inactive []store.Task // paused or finished
+	Q        string       // the search: titles containing it
+	When     string       // the upcoming list's timeframe (tasks.Timeframes)
+	Frames   []frameLink
+	Any      bool // the user has tasks at all, before searching
+}
+
+// frameLink is one of the upcoming list's timeframe buttons.
+type frameLink struct {
+	Label, URL string
+	On         bool
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	list, err := s.cfg.Store.VisibleTasks(currentUser(r))
+	u := currentUser(r)
+	list, err := s.cfg.Store.VisibleTasks(u)
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	var d homeData
+	d := homeData{Q: strings.TrimSpace(r.URL.Query().Get("q")), When: r.URL.Query().Get("when"), Any: len(list) > 0}
+	for _, f := range tasks.Timeframes {
+		v := url.Values{}
+		if d.Q != "" {
+			v.Set("q", d.Q)
+		}
+		if f.Key != "" {
+			v.Set("when", f.Key)
+		}
+		link := "/"
+		if len(v) > 0 {
+			link += "?" + v.Encode()
+		}
+		d.Frames = append(d.Frames, frameLink{Label: f.Label, URL: link, On: f.Key == d.When})
+	}
 	now := time.Now()
 	for _, t := range list {
+		if !tasks.Matches(t, d.Q) {
+			continue
+		}
 		switch tasks.Status(t, now) {
 		case "due", "overdue":
 			d.Due = append(d.Due, t)
 		case "upcoming":
-			d.Upcoming = append(d.Upcoming, t)
+			if tasks.Within(t, d.When, u.Timezone, now) {
+				d.Upcoming = append(d.Upcoming, t)
+			}
 		default:
 			d.Inactive = append(d.Inactive, t)
 		}
@@ -47,6 +78,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 type taskData struct {
 	Task   store.Task
 	Events []store.Event
+	Books  []store.Book // the user's recipe books, to add the task to
 }
 
 // loadTask finds the {id} task the user may see, answering 404 otherwise.
@@ -77,7 +109,12 @@ func (s *Server) taskPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "task", page{Title: t.Title, Nav: "home", Data: taskData{Task: t, Events: events}})
+	books, err := s.cfg.Store.Books(currentUser(r), "", false, config.BookSearchResults)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "task", page{Title: t.Title, Nav: "home", Data: taskData{Task: t, Events: events, Books: books}})
 }
 
 // ---- the task form ----
@@ -91,10 +128,16 @@ type formData struct {
 	// OwnerOnly is set when editing someone else's shared task: it can't be
 	// made private.
 	OwnerOnly bool
+	// For is the user an administrator is making or editing the task for;
+	// nil when it is the user's own (or their family's).
+	For *store.User
 }
 
 func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, d formData, errMsg string) {
 	u := currentUser(r)
+	if d.For != nil {
+		u = *d.For // their family and its members
+	}
 	d.InFamily, d.Timezones = u.FamilyID != nil, Timezones
 	if u.FamilyID != nil {
 		var err error
@@ -110,8 +153,51 @@ func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, 
 	s.render(w, r, status, "task_form", page{Title: title, Nav: "new", Err: errMsg, Data: d})
 }
 
+// forUser reads the "for" value (a query or form field): the user an
+// administrator is making something for. It answers and returns false
+// when that is wrong.
+func (s *Server) forUser(w http.ResponseWriter, r *http.Request) (*store.User, bool) {
+	v := r.FormValue("for")
+	if v == "" {
+		return nil, true
+	}
+	id, err := strconv.ParseInt(v, 10, 64)
+	u := currentUser(r)
+	if err != nil || id == u.ID {
+		return nil, true
+	}
+	if !u.IsAdmin {
+		http.Error(w, "administrators only", http.StatusForbidden)
+		return nil, false
+	}
+	owner, err := s.cfg.Store.User(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return nil, false
+	}
+	return &owner, true
+}
+
+// ownerFor is the owner of t when the user acts on it only as an
+// administrator, else nil.
+func (s *Server) ownerFor(r *http.Request, t store.Task) (*store.User, error) {
+	if !tasks.OnBehalf(currentUser(r), t.OwnerID, t.FamilyID) {
+		return nil, nil
+	}
+	owner, err := s.cfg.Store.User(t.OwnerID)
+	return &owner, err
+}
+
 func (s *Server) newTaskPage(w http.ResponseWriter, r *http.Request) {
-	s.renderForm(w, r, http.StatusOK, formData{In: tasks.DefaultInput(currentUser(r), time.Now())}, "")
+	owner, ok := s.forUser(w, r)
+	if !ok {
+		return
+	}
+	who := currentUser(r)
+	if owner != nil {
+		who = *owner
+	}
+	s.renderForm(w, r, http.StatusOK, formData{In: tasks.DefaultInput(who, time.Now()), For: owner}, "")
 }
 
 func (s *Server) editTaskPage(w http.ResponseWriter, r *http.Request) {
@@ -119,8 +205,16 @@ func (s *Server) editTaskPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	u := currentUser(r)
-	s.renderForm(w, r, http.StatusOK, formData{ID: t.ID, In: tasks.InputFor(t), OwnerOnly: t.OwnerID != u.ID}, "")
+	owner, err := s.ownerFor(r, t)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	editor := currentUser(r)
+	if owner != nil {
+		editor = *owner
+	}
+	s.renderForm(w, r, http.StatusOK, formData{ID: t.ID, In: tasks.InputFor(t), OwnerOnly: t.OwnerID != editor.ID, For: owner}, "")
 }
 
 // readInput reads the task form.
@@ -166,9 +260,17 @@ func (s *Server) formError(w http.ResponseWriter, r *http.Request, d formData, e
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	in := readInput(r)
-	id, err := s.cfg.Tasks.Create(currentUser(r), in)
+	owner, ok := s.forUser(w, r)
+	if !ok {
+		return
+	}
+	var ownerID int64
+	if owner != nil {
+		ownerID = owner.ID
+	}
+	id, err := s.cfg.Tasks.CreateFor(currentUser(r), ownerID, in)
 	if err != nil {
-		if !s.formError(w, r, formData{In: in}, err) {
+		if !s.formError(w, r, formData{In: in, For: owner}, err) {
 			s.serverError(w, err)
 		}
 		return
@@ -182,9 +284,18 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := readInput(r)
-	err := s.cfg.Tasks.Update(currentUser(r), t.ID, in)
+	owner, err := s.ownerFor(r, t)
 	if err != nil {
-		if !s.formError(w, r, formData{ID: t.ID, In: in, OwnerOnly: t.OwnerID != currentUser(r).ID}, err) {
+		s.serverError(w, err)
+		return
+	}
+	editor := currentUser(r)
+	if owner != nil {
+		editor = *owner
+	}
+	err = s.cfg.Tasks.Update(currentUser(r), t.ID, in)
+	if err != nil {
+		if !s.formError(w, r, formData{ID: t.ID, In: in, OwnerOnly: t.OwnerID != editor.ID, For: owner}, err) {
 			s.serverError(w, err)
 		}
 		return

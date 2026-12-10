@@ -281,7 +281,11 @@ func (s *Service) RegisterDevice(userID int64, name, platform string) (string, s
 	return token, d, err
 }
 
-// AuthenticateDevice returns the device and user for a bearer token.
+// ErrDeviceOff: the device was turned off from the website.
+var ErrDeviceOff = errors.New("this device is turned off for your account: turn it back on from Account on the website")
+
+// AuthenticateDevice returns the device and user for a bearer token;
+// ErrDeviceOff, with both, when the device is turned off.
 func (s *Service) AuthenticateDevice(token string) (store.Device, store.User, error) {
 	if token == "" {
 		return store.Device{}, store.User{}, ErrNoSession
@@ -290,6 +294,9 @@ func (s *Service) AuthenticateDevice(token string) (store.Device, store.User, er
 	d, u, err := s.Store.DeviceByHash(hashToken(token), now.Add(-config.DeviceIdleExpiry), now)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Device{}, store.User{}, ErrNoSession
+	}
+	if err == nil && d.Disabled {
+		return d, u, ErrDeviceOff
 	}
 	return d, u, err
 }

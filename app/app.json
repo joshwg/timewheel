@@ -58,8 +58,9 @@
     ],
     "extra": {
       "eas": {
-        "projectId": ""
-      }
+        "projectId": "704d5e66-658c-48e4-aa08-32150bbae2f9"
+      },
+      "defaultServerUrl": ""
     },
     "owner": "joshwg"
   }

@@ -34,7 +34,32 @@ into the task's history.
   - After that the app unlocks with a **PIN** or biometrics. Five wrong PINs
     sign the phone out.
   - Changing the password, an admin resetting it, disabling the user, or
-    **Sign out** under Account → Phones all revoke the token.
+    **Remove** under Account → Phones and tablets all revoke the token.
+- **Devices.** Each app login is its own device: a second phone or an iPad
+  just logs in, and gets notifications once the app has registered its
+  push token (which it does on every unlock). Account → Phones and tablets
+  lists them. **Turn off** stops a device using the account and getting
+  notifications until it is turned back on; **Remove** signs it out.
+- **Administrators** can open, make, change and delete anyone's tasks and
+  recipe books, and manage their devices, from that user's page. The user
+  is notified of each such change. Changes made by family members aren't
+  reported.
+
+## Recipe books
+
+A recipe book is a named set of tasks. Anyone can make one (**Recipe
+books**), and add copies of their tasks to it, each title once.
+
+- A book belongs to its owner and their family, who can both change it. Book
+  names are unique within a family.
+- A **public** book can be found by everyone. Search is by part of the name,
+  and each book opens like a tree to show its tasks.
+- **Export** downloads a book as a `.timewheel.json` file. **Import** takes
+  such a file, or someone else's public book, and makes your own copy with a
+  task for every recipe, all **paused**. Turn the book on all at once or one
+  recipe at a time. A book whose name you already use can't be imported.
+- A recipe keeps a link to its task, so turning it on resumes that task, or
+  makes a new one if the task was deleted.
 
 ## Schedules
 

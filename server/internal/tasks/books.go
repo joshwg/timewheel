@@ -1,0 +1,487 @@
+// Recipe books: named sets of task recipes. Anyone can make one and add
+// copies of tasks they can see to it. A book belongs to its owner and
+// their family, who may change it; a public one can also be found and
+// imported by everyone else. Importing (a public book, or an exported
+// file) makes the importer's own copy of the book and a task from every
+// recipe in it, all paused: they turn the book on as a whole or one recipe
+// at a time.
+
+package tasks
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"timewheel/internal/config"
+	"timewheel/internal/schedule"
+	"timewheel/internal/store"
+)
+
+// ErrBookForbidden: the user may see the book but not change it.
+var ErrBookForbidden = errors.New("you can't change that recipe book")
+
+// ---- access ----
+
+// CanSeeBook reports whether u may see b: their own or their family's
+// book, or a public one.
+func CanSeeBook(u store.User, b store.Book) bool { return CanEditBook(u, b) || b.Public }
+
+// CanEditBook reports whether u may change b and turn its tasks on and
+// off: its owner or their family, or an administrator.
+func CanEditBook(u store.User, b store.Book) bool { return ownBook(u, b) || u.IsAdmin }
+
+// ownBook reports whether b is u's or their family's.
+func ownBook(u store.User, b store.Book) bool { return b.OwnerID == u.ID || u.InFamily(b.FamilyID) }
+
+// CanDeleteBook reports whether u may delete b: its owner, or an
+// administrator.
+func CanDeleteBook(u store.User, b store.Book) bool { return b.OwnerID == u.ID || u.IsAdmin }
+
+// CanImportBook reports whether u may import b: someone else's public
+// book (not their own or their family's).
+func CanImportBook(u store.User, b store.Book) bool { return b.Public && !ownBook(u, b) }
+
+// GetBook returns a book u may see.
+func (s *Service) GetBook(u store.User, id int64) (store.Book, error) {
+	b, err := s.Store.Book(id)
+	if err != nil {
+		return store.Book{}, err
+	}
+	if !CanSeeBook(u, b) {
+		return store.Book{}, store.ErrNotFound
+	}
+	return b, nil
+}
+
+func (s *Service) editableBook(u store.User, id int64) (store.Book, error) {
+	b, err := s.GetBook(u, id)
+	if err != nil {
+		return store.Book{}, err
+	}
+	if !CanEditBook(u, b) {
+		return store.Book{}, ErrBookForbidden
+	}
+	return b, nil
+}
+
+// ---- listing ----
+
+// Books returns, by name, the books u owns or shares with their family
+// and other people's public books, each whose name contains q (case
+// ignored; all when q is "").
+func (s *Service) Books(u store.User, q string) (mine, public []store.Book, err error) {
+	if mine, err = s.Store.Books(u, q, false, config.BookSearchResults); err != nil {
+		return nil, nil, err
+	}
+	public, err = s.Store.Books(u, q, true, config.BookSearchResults)
+	return mine, public, err
+}
+
+// RecipeState says where a recipe's task stands for u: "on", "paused",
+// "finished" (a one-time task done), or "none" when it has no task u can
+// see (turning it on makes one).
+func RecipeState(u store.User, r store.Recipe) string {
+	switch {
+	case r.TaskID == nil || !CanSee(u, store.Task{OwnerID: r.TaskOwnerID, FamilyID: r.TaskFamilyID}):
+		return "none"
+	case r.TaskPaused:
+		return "paused"
+	case r.TaskFinished:
+		return "finished"
+	}
+	return "on"
+}
+
+// DescribeRecipe says a recipe's schedule in words. A one-time recipe has
+// no date: it is scheduled from the day it is made into a task.
+func DescribeRecipe(r store.Recipe) string {
+	if r.Rule.Repeat == schedule.Once {
+		return "Once at " + schedule.FormatTimeOfDay(r.Rule.TimeOfDay)
+	}
+	return r.Rule.Describe()
+}
+
+// ---- changing books ----
+
+// BookInput is a book's own fields as a person enters them.
+type BookInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Public      bool   `json:"public"`
+}
+
+// checkBook trims and checks in.
+func checkBook(in BookInput) (BookInput, error) {
+	in.Name = strings.Join(strings.Fields(in.Name), " ")
+	in.Description = strings.TrimSpace(strings.ReplaceAll(in.Description, "\r\n", "\n"))
+	if in.Name == "" {
+		return in, invalid("a name is required")
+	}
+	if utf8.RuneCountInString(in.Name) > config.BookNameMaxLength {
+		return in, invalid("name must be at most %d characters", config.BookNameMaxLength)
+	}
+	if utf8.RuneCountInString(in.Description) > config.BookDescriptionMaxLength {
+		return in, invalid("description must be at most %d characters", config.BookDescriptionMaxLength)
+	}
+	return in, nil
+}
+
+// bookError turns the store's expected book errors into messages for the user.
+func bookError(err error, name string) error {
+	switch {
+	case errors.Is(err, store.ErrBookNameTaken):
+		return invalid("you or your family already have a recipe book called %q", name)
+	case errors.Is(err, store.ErrBookFull):
+		return invalid("a recipe book can hold at most %d tasks", config.BookRecipesMax)
+	}
+	return err
+}
+
+// CreateBook makes an empty book owned by u (and their family).
+func (s *Service) CreateBook(u store.User, in BookInput) (int64, error) {
+	return s.CreateBookFor(u, 0, in)
+}
+
+// CreateBookFor makes an empty book owned by ownerID (0: u) and their
+// family, which only an administrator may do for someone else.
+func (s *Service) CreateBookFor(u store.User, ownerID int64, in BookInput) (int64, error) {
+	owner, err := s.forUser(u, ownerID)
+	if err != nil {
+		return 0, err
+	}
+	if in, err = checkBook(in); err != nil {
+		return 0, err
+	}
+	id, err := s.Store.CreateBook(store.Book{OwnerID: owner.ID, FamilyID: owner.FamilyID, Name: in.Name,
+		Description: in.Description, Public: in.Public}, s.now())
+	if err != nil {
+		return 0, bookError(err, in.Name)
+	}
+	s.tellBook(u, store.Book{ID: id, OwnerID: owner.ID, FamilyID: owner.FamilyID}, "created the recipe book "+quote(in.Name))
+	return id, nil
+}
+
+// tellBook tells b's owner what an administrator did to it.
+func (s *Service) tellBook(u store.User, b store.Book, what string) {
+	s.TellOwner(u, b.OwnerID, b.FamilyID, what, fmt.Sprintf("/books/%d", b.ID))
+}
+
+// UpdateBook changes a book's name, description and public flag.
+func (s *Service) UpdateBook(u store.User, id int64, in BookInput) error {
+	b, err := s.editableBook(u, id)
+	if err != nil {
+		return err
+	}
+	if in, err = checkBook(in); err != nil {
+		return err
+	}
+	old := b.Name
+	b.Name, b.Description, b.Public = in.Name, in.Description, in.Public
+	if err := s.Store.UpdateBook(b, s.now()); err != nil {
+		return bookError(err, in.Name)
+	}
+	s.tellBook(u, b, "edited the recipe book "+quote(old))
+	return nil
+}
+
+// DeleteBook deletes a book; the tasks made from it stay.
+func (s *Service) DeleteBook(u store.User, id int64) error {
+	b, err := s.GetBook(u, id)
+	if err != nil {
+		return err
+	}
+	if !CanDeleteBook(u, b) {
+		return ErrBookForbidden
+	}
+	if err := s.Store.DeleteBook(id); err != nil {
+		return err
+	}
+	s.TellOwner(u, b.OwnerID, b.FamilyID, "deleted the recipe book "+quote(b.Name), "/books")
+	return nil
+}
+
+// recipeFrom copies a task's definition into a recipe for book.
+func recipeFrom(t store.Task, book int64) store.Recipe {
+	rule := t.Rule
+	rule.Start = schedule.Date{}
+	return store.Recipe{BookID: book, Title: t.Title, Notes: t.Notes, Rule: rule,
+		ReminderMax: t.ReminderMax, ReminderIntervalHours: t.ReminderIntervalHours}
+}
+
+// AddTask copies a task u can see into a book u can change, linked to
+// the task. A book holds each title once.
+func (s *Service) AddTask(u store.User, bookID, taskID int64) error {
+	b, err := s.editableBook(u, bookID)
+	if err != nil {
+		return err
+	}
+	t, err := s.Get(u, taskID)
+	if err != nil {
+		return err
+	}
+	r := recipeFrom(t, b.ID)
+	r.TaskID = &t.ID
+	_, err = s.Store.AddRecipe(r, s.now())
+	if errors.Is(err, store.ErrRecipeExists) {
+		return invalid("%q is already in %s", t.Title, b.Name)
+	}
+	if err != nil {
+		return bookError(err, b.Name)
+	}
+	s.tellBook(u, b, "added "+quote(t.Title)+" to the recipe book "+quote(b.Name))
+	return nil
+}
+
+// RemoveRecipe takes a recipe out of a book; its task stays.
+func (s *Service) RemoveRecipe(u store.User, bookID, recipeID int64) error {
+	b, err := s.editableBook(u, bookID)
+	if err != nil {
+		return err
+	}
+	r, err := s.Store.Recipe(bookID, recipeID)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.DeleteRecipe(bookID, recipeID); err != nil {
+		return err
+	}
+	s.tellBook(u, b, "took "+quote(r.Title)+" out of the recipe book "+quote(b.Name))
+	return nil
+}
+
+// ---- turning tasks on and off ----
+
+// SetRecipeOn turns a recipe's task on (resumed, or made from the recipe
+// when there is none u can see) or off (paused).
+func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool) error {
+	b, err := s.editableBook(u, bookID)
+	if err != nil {
+		return err
+	}
+	r, err := s.Store.Recipe(bookID, recipeID)
+	if err != nil {
+		return err
+	}
+	changed, err := s.setRecipeOn(u, b, r, on)
+	if err == nil && changed {
+		s.tellBook(u, b, onWords(on)+" "+quote(r.Title)+" in the recipe book "+quote(b.Name))
+	}
+	return err
+}
+
+func onWords(on bool) string {
+	if on {
+		return "turned on"
+	}
+	return "paused"
+}
+
+// setRecipeOn does SetRecipeOn for one recipe of b and reports whether
+// it changed anything. A task it makes is the book owner's when an
+// administrator turns it on for them.
+func (s *Service) setRecipeOn(u store.User, b store.Book, r store.Recipe, on bool) (bool, error) {
+	state := RecipeState(u, r)
+	switch {
+	case state == "none" && on:
+		owner, err := s.actor(u, b.OwnerID, b.FamilyID)
+		if err != nil {
+			return false, err
+		}
+		t, err := s.taskFromRecipe(owner, r, false)
+		if err != nil {
+			return false, err
+		}
+		_, err = s.Store.CreateTaskForRecipe(t, r.ID, u.ID, s.now())
+		return err == nil, err
+	case state == "none", state == "finished", (state == "on") == on:
+		return false, nil
+	}
+	_, changed, err := s.setPaused(u, *r.TaskID, !on)
+	return changed, err
+}
+
+// SetBookOn turns every recipe in a book on or off, and returns how many
+// it changed.
+func (s *Service) SetBookOn(u store.User, bookID int64, on bool) (int, error) {
+	b, err := s.editableBook(u, bookID)
+	if err != nil {
+		return 0, err
+	}
+	recipes, err := s.Store.Recipes(bookID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	defer func() {
+		if n > 0 {
+			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the recipe book %s", onWords(on), n, quote(b.Name)))
+		}
+	}()
+	for _, r := range recipes {
+		changed, err := s.setRecipeOn(u, b, r, on)
+		if err != nil {
+			return n, fmt.Errorf("%s: %w", r.Title, err)
+		}
+		if changed {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// taskFromRecipe builds u's task from a recipe: in their time zone,
+// shared with their family as a new task is by default, starting today
+// (a one-time task whose time has passed today, tomorrow).
+func (s *Service) taskFromRecipe(u store.User, r store.Recipe, paused bool) (store.Task, error) {
+	in := recipeInput(r)
+	in.Timezone, in.Shared, in.Paused = u.Timezone, u.FamilyID != nil, paused
+	now := s.now()
+	loc := loadLocation(u.Timezone)
+	start := schedule.DateOf(now.In(loc))
+	if r.Rule.Repeat == schedule.Once && !r.Rule.At(start, loc).After(now) {
+		start = schedule.DateOf(now.In(loc).AddDate(0, 0, 1))
+	}
+	in.Start = start.String()
+	t := store.Task{OwnerID: u.ID}
+	if err := s.build(u, in, &t); err != nil {
+		return store.Task{}, fmt.Errorf("%s: %w", r.Title, err)
+	}
+	var err error
+	if t.State, err = firstState(t, paused, now); err != nil {
+		return store.Task{}, fmt.Errorf("%s: %w", r.Title, err)
+	}
+	return t, nil
+}
+
+// recipeInput is the task input a recipe stands for, without a start
+// date, time zone or sharing.
+func recipeInput(r store.Recipe) Input {
+	in := Input{Title: r.Title, Notes: r.Notes, Repeat: string(r.Rule.Repeat), Every: r.Rule.Every,
+		MonthDay: r.Rule.MonthDay, Month: int(r.Rule.Month), Time: fmt.Sprintf("%02d:%02d", r.Rule.TimeOfDay/60, r.Rule.TimeOfDay%60),
+		ReminderMax: r.ReminderMax, ReminderHrs: r.ReminderIntervalHours}
+	for d := range 7 {
+		if r.Rule.Weekdays&(1<<d) != 0 {
+			in.Weekdays = append(in.Weekdays, d)
+		}
+	}
+	return in
+}
+
+// ---- export and import ----
+
+// BookFileFormat names the format of an exported recipe book.
+const BookFileFormat = "timewheel-recipe-book"
+
+// BookFile is an exported recipe book.
+type BookFile struct {
+	Format      string       `json:"format"`
+	Version     int          `json:"version"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Recipes     []RecipeFile `json:"recipes"`
+}
+
+// RecipeFile is one recipe in an exported book: a task's input without
+// a start date, time zone or sharing.
+type RecipeFile struct {
+	Title       string `json:"title"`
+	Notes       string `json:"notes"`
+	Repeat      string `json:"repeat"`
+	Every       int    `json:"every"`
+	Weekdays    []int  `json:"weekdays"`
+	MonthDay    int    `json:"month_day"`
+	Month       int    `json:"month"`
+	Time        string `json:"time"`
+	ReminderMax int    `json:"reminder_max"`
+	ReminderHrs int    `json:"reminder_interval_hours"`
+}
+
+// ExportBook returns a book u can see, with all its recipes, as a file.
+func (s *Service) ExportBook(u store.User, id int64) (BookFile, error) {
+	b, err := s.GetBook(u, id)
+	if err != nil {
+		return BookFile{}, err
+	}
+	recipes, err := s.Store.Recipes(b.ID)
+	if err != nil {
+		return BookFile{}, err
+	}
+	f := BookFile{Format: BookFileFormat, Version: 1, Name: b.Name, Description: b.Description, Recipes: []RecipeFile{}}
+	for _, r := range recipes {
+		in := recipeInput(r)
+		if in.Weekdays == nil {
+			in.Weekdays = []int{}
+		}
+		f.Recipes = append(f.Recipes, RecipeFile{Title: in.Title, Notes: in.Notes, Repeat: in.Repeat, Every: in.Every,
+			Weekdays: in.Weekdays, MonthDay: in.MonthDay, Month: in.Month, Time: in.Time,
+			ReminderMax: in.ReminderMax, ReminderHrs: in.ReminderHrs})
+	}
+	return f, nil
+}
+
+// ImportFile makes u's own private copy of an exported book, with a
+// paused task from every recipe. It refuses a book whose name u or their
+// family already use, and a book with the same title twice.
+func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
+	if f.Format != BookFileFormat {
+		return 0, invalid("that isn't a Timewheel recipe book")
+	}
+	if f.Version != 1 {
+		return 0, invalid("that recipe book is from a newer Timewheel (format version %d)", f.Version)
+	}
+	in, err := checkBook(BookInput{Name: f.Name, Description: f.Description})
+	if err != nil {
+		return 0, err
+	}
+	if len(f.Recipes) > config.BookRecipesMax {
+		return 0, invalid("a recipe book can hold at most %d tasks", config.BookRecipesMax)
+	}
+	seen := map[string]bool{}
+	var recipes []store.Recipe
+	var tasks []store.Task
+	for i, rf := range f.Recipes {
+		// Check and normalise the recipe as a task: the same rules apply.
+		probe := Input{Title: rf.Title, Notes: rf.Notes, Repeat: rf.Repeat, Every: rf.Every, Weekdays: rf.Weekdays,
+			MonthDay: rf.MonthDay, Month: rf.Month, Time: rf.Time, ReminderMax: rf.ReminderMax, ReminderHrs: rf.ReminderHrs,
+			Timezone: u.Timezone}
+		var t store.Task
+		if err := s.build(u, probe, &t); err != nil {
+			return 0, invalid("task %d (%q): %v", i+1, strings.TrimSpace(rf.Title), err)
+		}
+		key := strings.ToLower(t.Title)
+		if seen[key] {
+			return 0, invalid("the book has %q more than once", t.Title)
+		}
+		seen[key] = true
+		r := recipeFrom(t, 0)
+		if t, err = s.taskFromRecipe(u, r, true); err != nil {
+			return 0, err
+		}
+		recipes, tasks = append(recipes, r), append(tasks, t)
+	}
+	book := store.Book{OwnerID: u.ID, FamilyID: u.FamilyID, Name: in.Name, Description: in.Description}
+	id, err := s.Store.ImportBook(book, recipes, tasks, u.ID, s.now())
+	if errors.Is(err, store.ErrRecipeExists) { // titles differing only in case the map missed
+		return 0, invalid("the book has a task more than once")
+	}
+	return id, bookError(err, in.Name)
+}
+
+// ImportBook makes u's own copy of someone else's public book, as
+// ImportFile does.
+func (s *Service) ImportBook(u store.User, id int64) (int64, error) {
+	b, err := s.GetBook(u, id)
+	if err != nil {
+		return 0, err
+	}
+	if !CanImportBook(u, b) {
+		return 0, invalid("%s is already yours", b.Name)
+	}
+	f, err := s.ExportBook(u, id)
+	if err != nil {
+		return 0, err
+	}
+	return s.ImportFile(u, f)
+}

@@ -1,5 +1,6 @@
 // Package store is the server's SQLite database: families, users, web
-// sessions, app devices, login attempts, tasks and their history. It uses
+// sessions, app devices, login attempts, tasks and their history, and
+// recipe books. It uses
 // the pure-Go modernc.org/sqlite driver, so the server builds without CGO.
 // Times are stored as Unix milliseconds; a missing time is NULL.
 package store
@@ -22,6 +23,8 @@ var (
 	ErrUsernameTaken = errors.New("that username is already taken")
 	ErrFamilyTaken   = errors.New("a family with that name already exists")
 	ErrLastAdmin     = errors.New("can't remove the last administrator")
+	ErrBookNameTaken = errors.New("you already have a recipe book with that name")
+	ErrRecipeExists  = errors.New("that book already has a task with that title")
 )
 
 // Store is an open database.
@@ -122,6 +125,47 @@ var migrations = []string{
 	);
 	CREATE INDEX task_events_task ON task_events(task_id, at);
 	CREATE INDEX task_events_at ON task_events(at);`,
+
+	// 2: recipe books. A recipe is a copy of a task's definition (no start
+	// date or state); task_id links it to the task it was copied from or
+	// made into, in the book owner's account, so the book can turn its
+	// tasks on and off.
+	`CREATE TABLE books (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		owner_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		family_id   INTEGER REFERENCES families(id) ON DELETE SET NULL,
+		name        TEXT    NOT NULL,
+		description TEXT    NOT NULL DEFAULT '',
+		public      INTEGER NOT NULL DEFAULT 0,
+		created_at  INTEGER NOT NULL,
+		updated_at  INTEGER NOT NULL
+	);
+	CREATE INDEX books_owner ON books(owner_id);
+	CREATE INDEX books_family ON books(family_id);
+	CREATE INDEX books_public ON books(public);
+	CREATE TABLE recipes (
+		id                      INTEGER PRIMARY KEY AUTOINCREMENT,
+		book_id                 INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+		task_id                 INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+		position                INTEGER NOT NULL,
+		title                   TEXT    NOT NULL,
+		notes                   TEXT    NOT NULL DEFAULT '',
+		repeat                  TEXT    NOT NULL CHECK (repeat IN ('once','daily','weekly','monthly','yearly')),
+		every                   INTEGER NOT NULL DEFAULT 1,
+		weekdays                INTEGER NOT NULL DEFAULT 0,
+		month_day               INTEGER NOT NULL DEFAULT 0,
+		month                   INTEGER NOT NULL DEFAULT 0,
+		time_of_day             INTEGER NOT NULL,
+		reminder_max            INTEGER NOT NULL DEFAULT 0,
+		reminder_interval_hours INTEGER NOT NULL DEFAULT 24,
+		created_at              INTEGER NOT NULL
+	);
+	CREATE UNIQUE INDEX recipes_title ON recipes(book_id, title COLLATE NOCASE);
+	CREATE INDEX recipes_task ON recipes(task_id);`,
+
+	// 3: a device can be turned off from the website: no access, no
+	// notifications, until it is turned back on.
+	`ALTER TABLE devices ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if missing) the database at path and brings its

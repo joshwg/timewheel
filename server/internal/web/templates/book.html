@@ -1,0 +1,88 @@
+{{define "content"}}
+{{$b := .Data.Book}}{{$d := .Data}}
+<p class="crumbs"><a href="/books">← Recipe books</a></p>
+<div class="page-head">
+  <h1>{{$b.Name}} {{if $b.Public}}<span class="badge">Public</span>{{end}}</h1>
+  <div class="row">
+    <a class="button ghost" href="/books/{{$b.ID}}/export" download>Export</a>
+    {{if $d.CanImport}}
+    <form method="post" action="/books/{{$b.ID}}/import"><button>Import into my books</button></form>
+    {{end}}
+  </div>
+</div>
+{{if and $d.OnBehalf $d.CanEdit}}<p class="msg admin-note">You're acting as an administrator: {{$b.OwnerName}} is notified of each change you make here.</p>{{end}}
+<p class="hint">{{if $b.FamilyName}}{{$b.FamilyName}} · {{end}}made by {{$b.OwnerName}} · {{$b.RecipeCount}} task{{if ne $b.RecipeCount 1}}s{{end}}</p>
+{{with $b.Description}}<p class="notes book-about">{{.}}</p>{{end}}
+
+<section>
+  <div class="page-head">
+    <h2>Tasks</h2>
+    {{if and $d.CanEdit $d.Recipes}}
+    <div class="row">
+      {{if $d.Off}}<form method="post" action="/books/{{$b.ID}}/on"><input type="hidden" name="on" value="1"><button>Turn on all</button></form>{{end}}
+      {{if $d.On}}<form method="post" action="/books/{{$b.ID}}/on"><input type="hidden" name="on" value="0"><button class="ghost">Pause all</button></form>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{if $d.Recipes}}
+  <ul class="tasks recipes">
+  {{range $d.Recipes}}
+    <li class="task {{if eq .State "on"}}upcoming{{else if .State}}paused{{end}}">
+      <span class="task-main">
+        {{if and .R.TaskID (ne .State "none") (ne .State "")}}<a class="title" href="/tasks/{{.R.TaskID}}">{{.R.Title}}</a>{{else}}<span class="title">{{.R.Title}}</span>{{end}}
+        <span class="meta">{{.Schedule}}{{if .R.ReminderMax}} · up to {{.R.ReminderMax}} reminder{{if ne .R.ReminderMax 1}}s{{end}}{{end}}</span>
+        {{with .R.Notes}}<span class="meta recipe-notes">{{.}}</span>{{end}}
+      </span>
+      {{if $d.CanEdit}}
+      <span class="when">{{if eq .State "on"}}On{{else if eq .State "paused"}}Paused{{else if eq .State "finished"}}Finished{{else}}No task{{end}}</span>
+      <span class="task-actions">
+        {{if eq .State "on"}}
+        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="0"><button class="ghost">Pause</button></form>
+        {{else if ne .State "finished"}}
+        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="1"><button title="{{if eq .State "none"}}Make a task from this recipe{{else}}Resume its task{{end}}">Turn on</button></form>
+        {{end}}
+        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/delete" data-confirm="Take “{{.R.Title}}” out of {{$b.Name}}? Its task stays.">
+          <button class="ghost" title="Take it out of the book">Remove</button></form>
+      </span>
+      {{end}}
+    </li>
+  {{end}}
+  </ul>
+  {{else}}<p class="hint">No tasks in this book yet.</p>{{end}}
+
+  {{if $d.CanEdit}}
+  {{if $d.Tasks}}
+  <form method="post" action="/books/{{$b.ID}}/recipes" class="row">
+    <select name="task" aria-label="Task to add" required>
+      <option value="">Add {{if $d.OnBehalf}}one of {{$b.OwnerName}}'s{{else}}one of your{{end}} tasks…</option>
+      {{range $d.Tasks}}<option value="{{.ID}}">{{.Title}}</option>{{end}}
+    </select>
+    <button>Add</button>
+  </form>
+  {{else}}<p class="hint">All your tasks are in this book already.</p>{{end}}
+  {{end}}
+</section>
+
+{{if $d.CanEdit}}
+<section class="card narrow">
+  <h2>Book details</h2>
+  <form method="post" action="/books/{{$b.ID}}">
+    <label>Name <input name="name" value="{{$d.Edit.Name}}" maxlength="80" required></label>
+    <label>Description <small class="hint">(optional)</small> <textarea name="description" rows="2" maxlength="1000">{{$d.Edit.Description}}</textarea></label>
+    <label class="inline"><input type="checkbox" name="public" value="1"{{if $d.Edit.Public}} checked{{end}}> Public: anyone can find and import it</label>
+    <div class="row">
+      <button>Save</button>
+    </div>
+  </form>
+  {{if $d.CanDelete}}
+  <form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the recipe book “{{$b.Name}}”? Tasks made from it stay.">
+    <button class="danger">Delete book</button>
+  </form>
+  {{end}}
+</section>
+{{else if $d.CanDelete}}
+<form method="post" action="/books/{{$b.ID}}/delete" class="row" data-confirm="Delete the recipe book “{{$b.Name}}”?">
+  <button class="danger">Delete book</button>
+</form>
+{{end}}
+{{end}}

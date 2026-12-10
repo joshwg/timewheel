@@ -283,3 +283,137 @@ func TestValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchesAndWithin(t *testing.T) {
+	f := newFixture(t) // Tuesday 2026-12-08 08:00 in Denver
+	at := func(day, hour int) store.Task {
+		due := time.Date(2026, 12, day, hour, 0, 0, 0, f.clock.Location())
+		return store.Task{Title: "Change the Furnace filter", State: store.TaskState{DueAt: &due}}
+	}
+	if !Matches(at(8, 9), "furnace") || !Matches(at(8, 9), "") || Matches(at(8, 9), "oven") {
+		t.Error("Matches")
+	}
+	for _, c := range []struct {
+		task  store.Task
+		frame string
+		want  bool
+	}{
+		{at(8, 23), "today", true},
+		{at(9, 0), "today", false},
+		{at(9, 0), "tomorrow", true},
+		{at(9, 23), "tomorrow", true},
+		{at(10, 0), "tomorrow", false},
+		{at(14, 23), "week", true},
+		{at(15, 0), "week", false},
+		{store.Task{}, "week", false}, // finished: nothing due
+		{store.Task{}, "", true},
+	} {
+		if got := Within(c.task, c.frame, "America/Denver", f.clock); got != c.want {
+			t.Errorf("Within(%v, %q) = %v, want %v", c.task.State.DueAt, c.frame, got, c.want)
+		}
+	}
+	// The day ends at the user's midnight, not UTC's: 20:00 in Denver is
+	// tomorrow in UTC but still today.
+	if !Within(at(8, 20), "today", "America/Denver", f.clock) {
+		t.Error("today follows the user's time zone")
+	}
+}
+
+// TestFamilyOfTwoEditing: Bob changes Ann's shared task the way family
+// members may. He edits, completes and pauses it, his name goes in its
+// history, and Ann isn't sent "an administrator changed" messages. He
+// can't make it private or delete it.
+func TestFamilyOfTwoEditing(t *testing.T) {
+	f := newFixture(t)
+	in := daily("Water plants")
+	in.Shared = true
+	id, err := f.svc.Create(f.ann, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := in
+	edit.Title, edit.Shared = "Water the plants", false // tries to make it private
+	if err := f.svc.Update(f.bob, id, edit); err != nil {
+		t.Fatal(err)
+	}
+	task := f.task(id)
+	if task.Title != "Water the plants" || task.FamilyID == nil || task.OwnerID != f.ann.ID {
+		t.Fatalf("after bob's edit: %+v", task)
+	}
+	if err := f.svc.Complete(f.bob, id, "done by bob"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.SetPaused(f.bob, id, true); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := f.st.Events(id, 10)
+	if len(events) < 3 || events[0].UserName != "Bob" || events[0].Kind != store.EventPaused {
+		t.Fatalf("history = %+v", events)
+	}
+	if got := f.rec.take(); len(got) != 0 {
+		t.Fatalf("family changes sent %v", got)
+	}
+	if err := f.svc.Delete(f.bob, id); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("bob deleting ann's task: %v", err)
+	}
+	// Ann's own private task stays hers alone, even when searched for.
+	private, _ := f.svc.Create(f.ann, daily("Water diary"))
+	if err := f.svc.Update(f.bob, private, daily("Mine")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bob editing ann's private task: %v", err)
+	}
+	list, _ := f.st.VisibleTasks(f.bob)
+	var found []string
+	for _, x := range list {
+		if Matches(x, "water") {
+			found = append(found, x.Title)
+		}
+	}
+	if len(found) != 1 || found[0] != "Water the plants" {
+		t.Fatalf("bob searching water finds %v", found)
+	}
+}
+
+// TestFamilyOfTwoBooks: a book belongs to the whole family. Bob sees
+// Ann's private book, adds his tasks to it and turns its tasks on, but he
+// can't reuse its name or delete it.
+func TestFamilyOfTwoBooks(t *testing.T) {
+	f := newFixture(t)
+	book := f.bookWith(f.ann, BookInput{Name: "Chores"})
+	mine, _, _ := f.svc.Books(f.bob, "chor")
+	if len(mine) != 1 || mine[0].ID != book {
+		t.Fatalf("bob's books = %+v", mine)
+	}
+	shared := daily("Take out trash")
+	shared.Shared = true
+	bobTask, _ := f.svc.Create(f.bob, shared)
+	if err := f.svc.AddTask(f.bob, book, bobTask); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CreateBook(f.bob, BookInput{Name: "chores"}); !isInvalid(err, "already have") {
+		t.Fatalf("bob reusing the family's book name: %v", err)
+	}
+	if err := f.svc.DeleteBook(f.bob, book); !errors.Is(err, ErrBookForbidden) {
+		t.Fatalf("bob deleting ann's book: %v", err)
+	}
+
+	// Ann imports a book: its tasks are shared with the family, so Bob
+	// turns them all on.
+	file := BookFile{Format: BookFileFormat, Version: 1, Name: "Pool", Recipes: []RecipeFile{
+		{Title: "Skim", Repeat: "daily", Time: "09:00"}, {Title: "Test water", Repeat: "weekly", Weekdays: []int{6}, Time: "10:00"}}}
+	pool, err := f.svc.ImportFile(f.ann, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.svc.SetBookOn(f.bob, pool, true); err != nil || n != 2 {
+		t.Fatalf("bob turning on ann's book: %d, %v", n, err)
+	}
+	for _, r := range f.recipes(pool) {
+		task := f.task(*r.TaskID)
+		if task.OwnerID != f.ann.ID || task.FamilyID == nil || task.State.Paused {
+			t.Errorf("%s: %+v", r.Title, task)
+		}
+	}
+	if got := f.rec.take(); len(got) != 0 {
+		t.Fatalf("family changes sent %v", got)
+	}
+}
