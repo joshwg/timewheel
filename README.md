@@ -65,12 +65,18 @@ books**), and add copies of their tasks to it, each title once.
 
 The **Activity** page shows what has happened in your family: tasks created, edited, done, skipped, missed, paused and deleted; every reminder sent, with who got it and how; recipe-book changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or book they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
 
+Open web pages keep themselves up to date. When something someone may see is logged (a task done, a reminder sent, a book changed, a device added), the server tells their open pages over a Server-Sent Events stream (`GET /events`). Each page fetches itself and swaps in the parts that changed. It leaves alone anything being typed in, and only tabs on screen keep a stream open. These refreshes don't count as activity, so a tab left open still signs out after the idle timeout.
+
 Each family keeps whichever is larger: its last year of entries or its newest 1000. Change this with `TIMEWHEEL_ACTIVITY_RETENTION` and `TIMEWHEEL_ACTIVITY_KEEP_PER_FAMILY`.
 
 ## Schedules
 
 `once`, or every N `days`, `weeks` (on chosen weekdays), `months` (on a day,
 or the last day) or `years`, at a time of day in a time zone.
+
+Times show on a 12-hour clock (6:30 PM) unless the user picks the
+**24-hour clock** (18:30) under Account on the website or Settings in the
+app. That choice applies to the website, the app, and the reminders they're sent.
 
 - **Anchoring.** Repeats are anchored on the start date: "every 2 weeks"
   means the start week and every other week after it.

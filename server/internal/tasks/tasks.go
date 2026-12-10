@@ -560,21 +560,24 @@ func (s *Service) announce(ctx context.Context, t store.Task, due time.Time, rem
 	if len(users) == 0 {
 		return "nobody to notify"
 	}
-	m := notify.Message{Title: t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
-	when := due.In(loadLocation(t.Timezone)).Format("Mon Jan 2, 3:04 PM")
-	if reminder {
-		m.Title = "Reminder: " + t.Title
-		m.Body = fmt.Sprintf("Still not done (due %s). Reminder %d of %d.", when, n, t.ReminderMax)
-	} else {
-		m.Body = "Due " + when + "."
-	}
-	if t.AssigneeName != "" && t.FamilyID != nil {
-		m.Body += " Assigned to " + t.AssigneeName + "."
-	}
-	if t.Notes != "" {
-		m.Body += "\n\n" + t.Notes
-	}
-	return s.Notify.Send(ctx, users, m)
+	// Each person gets the due time on their own clock.
+	return s.Notify.SendEach(ctx, users, func(u store.User) notify.Message {
+		m := notify.Message{Title: t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		when := FormatWhen(due, t.Timezone, u.Clock24)
+		if reminder {
+			m.Title = "Reminder: " + t.Title
+			m.Body = fmt.Sprintf("Still not done (due %s). Reminder %d of %d.", when, n, t.ReminderMax)
+		} else {
+			m.Body = "Due " + when + "."
+		}
+		if t.AssigneeName != "" && t.FamilyID != nil {
+			m.Body += " Assigned to " + t.AssigneeName + "."
+		}
+		if t.Notes != "" {
+			m.Body += "\n\n" + t.Notes
+		}
+		return m
+	})
 }
 
 // TaskURL is the website address of a task.
@@ -691,4 +694,16 @@ func Within(t store.Task, frame, tz string, now time.Time) bool {
 		return true
 	}
 	return !t.State.DueAt.Before(from) && t.State.DueAt.Before(to)
+}
+
+// FormatWhen writes t in zone tz: "Tue Dec 8, 9:00 AM", or with h24
+// "Tue Dec 8, 09:00"; with the year when it isn't this year.
+func FormatWhen(t time.Time, tz string, h24 bool) string {
+	loc := loadLocation(tz)
+	lt := t.In(loc)
+	day := "Mon Jan 2, "
+	if lt.Year() != time.Now().In(loc).Year() {
+		day = "Mon Jan 2 2006, "
+	}
+	return lt.Format(day + schedule.ClockLayout(h24))
 }

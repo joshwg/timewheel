@@ -19,7 +19,8 @@ import (
 // recorder is a notify.Channel that remembers what it was asked to send.
 type recorder struct {
 	mu   sync.Mutex
-	sent []string // "username: title"
+	sent []string          // "username: title"
+	body map[string]string // each user's last message body
 }
 
 func (r *recorder) Name() string          { return "test" }
@@ -28,6 +29,10 @@ func (r *recorder) Send(_ context.Context, u store.User, m notify.Message) (int,
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sent = append(r.sent, u.Username+": "+m.Title)
+	if r.body == nil {
+		r.body = map[string]string{}
+	}
+	r.body[u.Username] = m.Body
 	return 1, nil
 }
 
@@ -449,5 +454,25 @@ func TestSearchShowsAFewUnlessLongEnough(t *testing.T) {
 	}
 	if CanSearchAll("  ab ") || !CanSearchAll("abc") {
 		t.Error("CanSearchAll counts trimmed characters")
+	}
+}
+
+func TestRemindersUseEachPersonsClock(t *testing.T) {
+	f := newFixture(t)
+	if err := f.st.UpdateProfile(f.bob.ID, store.Profile{DisplayName: "Bob", Timezone: f.bob.Timezone, Clock24: true}); err != nil {
+		t.Fatal(err)
+	}
+	in := daily("Feed the cat")
+	in.Time = "18:30"
+	in.Shared = true
+	if _, err := f.svc.Create(f.ann, in); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(12 * time.Hour) // 18:30 comes round
+	if b := f.rec.body; !strings.Contains(b["ann"], ", 6:30 PM.") || !strings.Contains(b["bob"], ", 18:30.") {
+		t.Errorf("bodies = %q", b)
+	}
+	if got := FormatWhen(time.Date(2026, 12, 8, 7, 5, 0, 0, time.UTC), "UTC", true); got != "Tue Dec 8, 07:05" {
+		t.Errorf("FormatWhen 24h = %q", got)
 	}
 }

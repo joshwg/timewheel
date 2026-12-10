@@ -116,8 +116,18 @@ func TestDescribe(t *testing.T) {
 		{Rule{Repeat: Once, Every: 1, Start: date(2026, 12, 25), TimeOfDay: 8 * 60}, "Once on Fri Dec 25, 2026 at 8:00 AM"},
 	}
 	for _, tt := range tests {
-		if got := tt.rule.Describe(); got != tt.want {
+		if got := tt.rule.Describe(false); got != tt.want {
 			t.Errorf("Describe = %q, want %q", got, tt.want)
 		}
+	}
+}
+
+func TestDescribe24Hour(t *testing.T) {
+	r := Rule{Repeat: Daily, Every: 1, TimeOfDay: 18*60 + 30}
+	if got := r.Describe(true); got != "Every day at 18:30" {
+		t.Errorf("Describe(true) = %q", got)
+	}
+	if got := FormatTimeOfDay(7*60+5, true); got != "07:05" {
+		t.Errorf("FormatTimeOfDay = %q", got)
 	}
 }

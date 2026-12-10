@@ -4,6 +4,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Activity } from './api';
+import { clockTime } from './format';
 import { useTheme } from './theme';
 
 type Props = {
@@ -15,7 +16,7 @@ type Props = {
 function stamp(at: string): string {
   const d = new Date(at);
   const today = new Date();
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = clockTime(d);
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
 }
 

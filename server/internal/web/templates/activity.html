@@ -18,8 +18,10 @@
 <nav class="frames activity-types" aria-label="Kind of activity">
   {{range $d.Types}}<a class="frame" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
 </nav>
+<div data-live="activity">
 {{if $d.Rows}}
 {{template "activity" (activityIn $d.Rows .User.Timezone)}}
 {{with $d.OlderURL}}<p><a class="button ghost" href="{{.}}">Older</a></p>{{end}}
 {{else}}<p class="hint">Nothing yet.</p>{{end}}
+</div>
 {{end}}

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 
 	"timewheel/internal/api"
 	"timewheel/internal/auth"
+	"timewheel/internal/live"
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
 	"timewheel/internal/tasks"
@@ -55,7 +57,8 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(expo.Close)
 	e.tasks = &tasks.Service{Store: st, Log: quiet, BaseURL: "http://tw.test",
 		Notify: &notify.Dispatcher{Log: quiet, Channels: []notify.Channel{&notify.Push{Store: st, URL: expo.URL, Log: quiet}}}}
-	site, err := web.New(web.Config{Store: st, Auth: e.auth, Tasks: e.tasks, DefaultTimezone: "America/Denver",
+	hub := live.New(st, quiet)
+	site, err := web.New(web.Config{Store: st, Auth: e.auth, Tasks: e.tasks, Live: hub, DefaultTimezone: "America/Denver",
 		InsecureCookies: true, Version: "test", Log: quiet})
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +66,9 @@ func newEnv(t *testing.T) *env {
 	(&api.API{Store: st, Auth: e.auth, Tasks: e.tasks, Version: "test", ClientIP: web.ClientIP, Log: quiet}).Register(site.Mux)
 	e.srv = httptest.NewServer(site)
 	t.Cleanup(e.srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	go hub.Run(ctx)
+	t.Cleanup(func() { cancel(); hub.Close() }) // runs before srv.Close, which waits for open streams
 
 	fam, _ := st.CreateFamily("Smiths", time.Now())
 	for _, u := range []store.NewUser{
@@ -674,7 +680,7 @@ func TestFamilyOfTwo(t *testing.T) {
 	// The home page's task list, without its Today activity.
 	home := func(c *http.Client, path string) string {
 		t.Helper()
-		b, _, _ := strings.Cut(page(c, path), `<section class="today">`)
+		b, _, _ := strings.Cut(page(c, path), `<section class="today"`)
 		return b
 	}
 	// Today's activity is the family's: Bob sees Ann's shared task made,
@@ -819,4 +825,113 @@ func TestSearchPage(t *testing.T) {
 	if p := get("/?q=zzz"); !strings.Contains(p, "No task has “zzz” in its name.") || !strings.Contains(p, "data-live-results") {
 		t.Fatalf("no match:\n%s", p)
 	}
+}
+
+// TestClock24: a user who picks the 24-hour clock sees 18:30, in the app
+// and on the website; others still see 6:30 PM.
+func TestClock24(t *testing.T) {
+	e := newEnv(t)
+	token := e.appLogin("ann")
+	e.call("POST", "/api/v1/tasks", token, map[string]any{"title": "Feed the cat", "repeat": "daily",
+		"time": "18:30", "reminder_interval_hours": 24}, nil)
+	schedule := func() string {
+		var list struct{ Tasks []api.TaskJSON }
+		e.call("GET", "/api/v1/tasks", token, nil, &list)
+		if len(list.Tasks) != 1 {
+			t.Fatalf("tasks: %+v", list)
+		}
+		return list.Tasks[0].Schedule
+	}
+	ann := e.browser("ann")
+	home := func() string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	if s, p := schedule(), home(); s != "Every day at 6:30 PM" || !strings.Contains(p, ", 6:30 PM</") {
+		t.Fatalf("AM/PM: %q\n%s", s, p)
+	}
+	var me struct{ User api.UserJSON }
+	if code := e.call("PUT", "/api/v1/me", token, map[string]any{"clock24": true}, &me); code != 200 || !me.User.Clock24 {
+		t.Fatalf("turning on the 24-hour clock: %d %+v", code, me)
+	}
+	if s, p := schedule(), home(); s != "Every day at 18:30" || !strings.Contains(p, "Every day at 18:30") ||
+		!strings.Contains(p, ", 18:30</") || strings.Contains(p, " PM") {
+		t.Fatalf("24-hour: %q\n%s", s, p)
+	}
+}
+
+// TestLiveUpdates: an open page's /events stream says "changed" when
+// something it may show happens, and only then.
+func TestLiveUpdates(t *testing.T) {
+	e := newEnv(t)
+	if _, err := web.CreateUser(e.auth, store.NewUser{Username: "carl", Timezone: "America/Denver"}, pw); err != nil {
+		t.Fatal(err)
+	}
+	annApp := e.appLogin("ann")
+	// stream opens a page's update stream; its channel gets each event's name.
+	stream := func(user string) <-chan string {
+		t.Helper()
+		res, err := e.browser(user).Get(e.srv.URL + "/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "text/event-stream" {
+			t.Fatalf("%s's stream: %s %s", user, res.Status, res.Header.Get("Content-Type"))
+		}
+		out := make(chan string, 10)
+		go func() {
+			defer res.Body.Close()
+			r := bufio.NewReader(res.Body)
+			for {
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if name, ok := strings.CutPrefix(strings.TrimSpace(line), "event: "); ok {
+					out <- name
+				}
+			}
+		}()
+		return out
+	}
+	expect := func(who string, c <-chan string, want bool) {
+		t.Helper()
+		select {
+		case ev := <-c:
+			if !want || ev != "changed" {
+				t.Fatalf("%s got %q", who, ev)
+			}
+		case <-time.After(700 * time.Millisecond):
+			if want {
+				t.Fatalf("%s heard nothing", who)
+			}
+		}
+	}
+	bob, carl := stream("bob"), stream("carl")
+
+	e.call("POST", "/api/v1/tasks", annApp, map[string]any{"title": "Water the plants", "repeat": "daily", "time": "09:00",
+		"shared": true, "reminder_interval_hours": 24}, nil)
+	expect("bob, for ann's shared task", bob, true)
+	expect("carl, outside the family", carl, false)
+	e.call("POST", "/api/v1/tasks", annApp, map[string]any{"title": "Diary", "repeat": "daily", "time": "21:00",
+		"reminder_interval_hours": 24}, nil)
+	expect("bob, for ann's private task", bob, false)
+
+	// Signed out: 401, which stops the browser retrying.
+	if res, err := http.Get(e.srv.URL + "/events"); err != nil || res.StatusCode != 401 {
+		t.Fatalf("signed-out stream: %v %v", res.Status, err)
+	}
+	// The page's own refreshes don't extend the session.
+	req, _ := http.NewRequest("GET", e.srv.URL+"/", nil)
+	req.Header.Set("X-Live-Refresh", "1")
+	res, err := e.browser("ann").Do(req)
+	if err != nil || res.StatusCode != 200 || res.Header.Get("Set-Cookie") != "" {
+		t.Fatalf("live refresh: %v %v %q", res.Status, err, res.Header.Get("Set-Cookie"))
+	}
+	res.Body.Close()
 }

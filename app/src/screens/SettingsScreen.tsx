@@ -30,6 +30,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
   const [tz, setTz] = useState(u?.timezone ?? deviceTimeZone());
   const [push, setPush] = useState(u?.notify_push ?? true);
   const [mail, setMail] = useState(u?.notify_email ?? true);
+  const [h24, setH24] = useState(u?.clock24 ?? false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -60,7 +61,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
 
   const save = () =>
     run('save', async () => {
-      onMe(await api.updateMe({ display_name: name, email, timezone: tz, notify_push: push, notify_email: mail }));
+      onMe(await api.updateMe({ display_name: name, email, timezone: tz, notify_push: push, notify_email: mail, clock24: h24 }));
       return 'Saved.';
     });
 
@@ -96,6 +97,7 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
           />
           <Toggle label="Push notifications" value={push} onChange={setPush} />
           <Toggle label="Email reminders" value={mail} onChange={setMail} />
+          <Toggle label="24-hour clock (18:30, not 6:30 PM)" value={h24} onChange={setH24} />
           <Button title="Save" onPress={save} busy={busy === 'save'} />
         </Card>
 

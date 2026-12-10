@@ -8,6 +8,7 @@
 //  - forms with data-track-changes enable Save only once something
 //    changed, and warn before leaving the page with unsaved changes
 //  - forms with data-live-search search as you type
+//  - parts marked data-live refresh themselves when something happens
 (function () {
   "use strict";
 
@@ -185,6 +186,115 @@
       run();
     });
   });
+
+  // ---- live updates ----
+  // GET /events says when something this user may see has happened (a task
+  // done, a reminder sent, a book changed...). The page then fetches itself
+  // and swaps in each [data-live] part that changed, leaving alone a part
+  // someone is typing in or has edited (it gets its turn once they stop).
+  // Only a tab that is showing keeps the stream open (browsers allow few
+  // connections to one site): a hidden tab closes it, and on being shown
+  // again reopens it and catches up. Every few minutes it refreshes
+  // anyway, for times like "in 3 hours". The refresh fetches carry
+  // X-Live-Refresh so they don't count as use and keep a session alive.
+  const regions = document.querySelectorAll("[data-live]");
+  if (document.body.hasAttribute("data-signed-in") && regions.length && window.EventSource && window.fetch && window.DOMParser) {
+    let pending = false; // a refresh is owed: run it when the tab shows
+    let deferred = false; // a part was skipped as edited: retry when they leave it
+    let running = false;
+    let retry = null;
+    const edited = function (region) {
+      const a = document.activeElement;
+      if (a && a !== document.body && region.contains(a) && a.matches("input, textarea, select")) return true;
+      if (region.querySelector("form[data-dirty]")) return true;
+      return Array.prototype.some.call(region.querySelectorAll("input, textarea, select"), function (el) {
+        if (el.type === "hidden" || el.type === "submit" || el.type === "button") return false;
+        if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
+        if (el.tagName === "SELECT") {
+          return Array.prototype.some.call(el.options, function (o) { return o.selected !== o.defaultSelected; });
+        }
+        return el.value !== el.defaultValue;
+      });
+    };
+    const refresh = function () {
+      if (document.hidden || running) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      running = true;
+      fetch(window.location.href, { credentials: "same-origin", headers: { Accept: "text/html", "X-Live-Refresh": "1" } })
+        .then(function (res) {
+          if (res.redirected && new URL(res.url).pathname === "/login") {
+            window.location.reload(); // signed out: show the login page
+            return null;
+          }
+          if (res.status === 404) {
+            window.location.href = "/"; // what this page showed was deleted
+            return null;
+          }
+          return res.ok ? res.text() : null;
+        })
+        .then(function (html) {
+          if (!html) return;
+          const doc = new DOMParser().parseFromString(html, "text/html");
+          document.querySelectorAll("[data-live]").forEach(function (region) {
+            const fresh = doc.querySelector('[data-live="' + region.dataset.live + '"]');
+            if (!fresh || fresh.innerHTML === region.innerHTML) return;
+            if (edited(region)) {
+              deferred = true;
+              return;
+            }
+            region.innerHTML = fresh.innerHTML;
+          });
+        })
+        .catch(function () { /* try again at the next change */ })
+        .then(function () {
+          running = false;
+          if (pending) {
+            clearTimeout(retry);
+            retry = setTimeout(refresh, 5000);
+          }
+        });
+    };
+    let events = null;
+    const listen = function () {
+      if (events) return;
+      events = new EventSource("/events");
+      events.addEventListener("changed", function () {
+        clearTimeout(retry);
+        retry = setTimeout(refresh, 300); // let a burst of changes settle
+      });
+      events.addEventListener("signedout", function () {
+        stopListening();
+        window.location.reload();
+      });
+    };
+    const stopListening = function () {
+      if (events) events.close();
+      events = null;
+    };
+    if (!document.hidden) listen();
+    document.addEventListener("focusout", function () {
+      if (!deferred) return;
+      deferred = false;
+      clearTimeout(retry);
+      retry = setTimeout(refresh, 1000);
+    });
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) {
+        stopListening();
+        pending = true; // changes now go unheard: catch up when shown
+      } else {
+        listen();
+        refresh();
+      }
+    });
+    setInterval(function () {
+      pending = true;
+      if (!document.hidden) refresh();
+    }, 5 * 60 * 1000);
+  }
 
   // ---- login cooldown ----
   const box = document.getElementById("cooldown");

@@ -5,7 +5,7 @@ import React, { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import type { Api, Me, Repeat, TaskDetail, TaskInput } from '../api';
-import { deviceTimeZone, fromParts, isoDate, isoTime, prettyDate, prettyTime } from '../format';
+import { clock24, deviceTimeZone, fromParts, isoDate, isoTime, prettyDate, prettyTime } from '../format';
 import { useTheme } from '../theme';
 import { Button, Card, Chip, ErrorText, Field, Header, Hint, Label } from '../ui';
 
@@ -68,6 +68,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
     DateTimePickerAndroid.open({
       value,
       mode,
+      is24Hour: clock24(),
       onChange: (event, d) => {
         if (event.type !== 'set' || !d) return;
         if (mode === 'date') set('start', isoDate(d));
@@ -201,6 +202,8 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
                   value={fromParts(form.start, form.time)}
                   mode="time"
                   display="compact"
+                  // iOS has no 24-hour switch; a locale that uses one gives it.
+                  locale={clock24() ? 'en_GB' : undefined}
                   onChange={(_, d) => d && set('time', isoTime(d))}
                   style={styles.iosPicker}
                 />

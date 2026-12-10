@@ -94,13 +94,14 @@ func RecipeState(u store.User, r store.Recipe) string {
 	return "on"
 }
 
-// DescribeRecipe says a recipe's schedule in words. A one-time recipe has
-// no date: it is scheduled from the day it is made into a task.
-func DescribeRecipe(r store.Recipe) string {
+// DescribeRecipe says a recipe's schedule in words, with h24 on a 24-hour
+// clock. A one-time recipe has no date: it is scheduled from the day it is
+// made into a task.
+func DescribeRecipe(r store.Recipe, h24 bool) string {
 	if r.Rule.Repeat == schedule.Once {
-		return "Once at " + schedule.FormatTimeOfDay(r.Rule.TimeOfDay)
+		return "Once at " + schedule.FormatTimeOfDay(r.Rule.TimeOfDay, h24)
 	}
-	return r.Rule.Describe()
+	return r.Rule.Describe(h24)
 }
 
 // ---- changing books ----

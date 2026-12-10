@@ -132,6 +132,15 @@ var (
 )
 
 const (
+	// LivePing is how often an open page's update stream gets a keep-alive
+	// (under Apache's 60 s proxy timeout), and when it checks the session
+	// is still good. LiveScanEvery is how often the hub looks for new
+	// activity without being told. LiveStreamsPerUser caps one person's
+	// open streams (tabs).
+	LivePing           = 25 * time.Second
+	LiveScanEvery      = 10 * time.Second
+	LiveStreamsPerUser = 20
+
 	// ActivityShown is how many activity log entries one page shows;
 	// ActivityTodayShown how many of today's the Tasks page shows.
 	ActivityShown      = 100

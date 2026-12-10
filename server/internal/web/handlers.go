@@ -98,7 +98,7 @@ type accountData struct {
 
 func (s *Server) accountData(u store.User) (accountData, error) {
 	d := accountData{Profile: store.Profile{DisplayName: u.DisplayName, Email: u.Email, Phone: u.Phone,
-		Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail}, Timezones: Timezones}
+		Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, Clock24: u.Clock24}, Timezones: Timezones}
 	for _, t := range testKinds {
 		t.Blocked = s.cfg.Tasks.TestBlocked(u, t.Kind)
 		d.Tests = append(d.Tests, t)
@@ -140,6 +140,7 @@ func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request) {
 		Timezone:    strings.TrimSpace(r.PostFormValue("timezone")),
 		NotifyPush:  r.PostFormValue("notify_push") == "1",
 		NotifyEmail: r.PostFormValue("notify_email") == "1",
+		Clock24:     r.PostFormValue("clock24") == "1",
 	}
 	if err := auth.ValidateProfile(p); err != nil {
 		s.renderAccount(w, r, http.StatusBadRequest, err.Error(), &p)

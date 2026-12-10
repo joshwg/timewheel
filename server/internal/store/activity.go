@@ -157,6 +157,34 @@ func (s *Store) ListActivity(f ActivityFilter) ([]Activity, error) {
 	return out, rows.Err()
 }
 
+// LastActivityID is the newest entry's id, 0 when the log is empty.
+func (s *Store) LastActivityID() (int64, error) {
+	var id int64
+	err := s.db.QueryRow("SELECT COALESCE(MAX(id), 0) FROM activity").Scan(&id)
+	return id, err
+}
+
+// ActivityAfter returns up to limit entries newer than id, oldest first,
+// with only who may see them filled in (family, owner, private).
+func (s *Store) ActivityAfter(id int64, limit int) ([]Activity, error) {
+	rows, err := s.db.Query("SELECT id, family_id, owner_id, private FROM activity WHERE id > ? ORDER BY id LIMIT ?", id, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Activity
+	for rows.Next() {
+		var a Activity
+		var family, owner sql.NullInt64
+		if err := rows.Scan(&a.ID, &family, &owner, &a.Private); err != nil {
+			return nil, err
+		}
+		a.FamilyID, a.OwnerID = idFromNull(family), idFromNull(owner)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // pruneActivity drops the entries that are both older than before and
 // not among their family's newest keep (someone without a family counts
 // as their own): a family keeps whichever is more, its recent entries or

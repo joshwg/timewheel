@@ -205,8 +205,8 @@ func TestExportImportFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	rs := f.recipes(id)
-	if DescribeRecipe(rs[0]) != "Every 2 weeks on Mon, Thu at 6:30 PM" || DescribeRecipe(rs[1]) != "Once at 7:00 AM" {
-		t.Errorf("recipes = %q, %q", DescribeRecipe(rs[0]), DescribeRecipe(rs[1]))
+	if DescribeRecipe(rs[0], false) != "Every 2 weeks on Mon, Thu at 6:30 PM" || DescribeRecipe(rs[1], false) != "Once at 7:00 AM" {
+		t.Errorf("recipes = %q, %q", DescribeRecipe(rs[0], false), DescribeRecipe(rs[1], false))
 	}
 	if due := f.task(*rs[1].TaskID).State.DueAt; due == nil || due.In(f.clock.Location()).Day() != 9 {
 		t.Errorf("one-time task whose time passed today: due %v, want tomorrow", due)

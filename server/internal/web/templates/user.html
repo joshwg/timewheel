@@ -58,7 +58,7 @@
   </form>
 </section>
 <p><a class="button ghost" href="/activity?user={{$u.ID}}">Activity by or about {{$u.Name}}</a></p>
-<section class="card">
+<section class="card" data-live="devices">
   <h2>Phones and tablets</h2>
   {{template "devices" (devicesAt .Data.Devices (printf "/admin/users/%d" $u.ID))}}
 </section>

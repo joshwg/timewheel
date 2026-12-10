@@ -18,6 +18,7 @@ import { Api, type Me, SignedOutError, type TaskDetail } from './src/api';
 import { LOCK_AFTER_MS } from './src/config';
 import { dismissTask, intentOf, type NotificationIntent, registerForPush } from './src/notifications';
 import { BookScreen } from './src/screens/BookScreen';
+import { setClock24 } from './src/format';
 import { ActivityScreen } from './src/screens/ActivityScreen';
 import { BooksScreen } from './src/screens/BooksScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
@@ -54,6 +55,11 @@ function Main() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [session, setSession] = useState<Session | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  // takeMe keeps the profile, and the clock the screens format times with.
+  const takeMe = useCallback((m: Me) => {
+    setClock24(m.user.clock24);
+    setMe(m);
+  }, []);
   const [stack, setStack] = useState<Route[]>([{ name: 'list' }]);
   const [reloadKey, setReloadKey] = useState(0);
   const [banner, setBanner] = useState('');
@@ -152,7 +158,7 @@ function Main() {
   // ---- once unlocked ----
   useEffect(() => {
     if (phase !== 'ready' || !api) return;
-    api.me().then(setMe, onError);
+    api.me().then(takeMe, onError);
     registerForPush(api);
     if (pendingOpen.current) {
       setStack([{ name: 'list' }, { name: 'task', id: pendingOpen.current }]);
@@ -288,7 +294,7 @@ function Main() {
           <SettingsScreen
             api={api}
             me={me}
-            onMe={setMe}
+            onMe={takeMe}
             onBack={pop}
             onChangePin={() => push({ name: 'pin' })}
             onSignOut={() => signOut()}

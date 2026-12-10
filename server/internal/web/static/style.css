@@ -222,3 +222,4 @@ tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 .activity-types { margin: 0 0 14px; }
 .today { margin-top: 28px; }
 @media (max-width: 640px) { .activity li { grid-template-columns: 1fr; gap: 2px; } }
+input.clock24 { width: 6em; }

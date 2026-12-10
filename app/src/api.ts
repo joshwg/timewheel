@@ -14,6 +14,7 @@ export type User = {
   timezone: string;
   notify_push: boolean;
   notify_email: boolean;
+  clock24: boolean; // show times as 18:30 rather than 6:30 PM
   is_admin: boolean;
 };
 
@@ -218,7 +219,7 @@ export class Api {
 
   logout = () => this.call<void>('POST', '/api/v1/logout');
   me = () => this.call<Me>('GET', '/api/v1/me');
-  updateMe = (patch: Partial<Pick<User, 'display_name' | 'email' | 'phone' | 'timezone' | 'notify_push' | 'notify_email'>>) =>
+  updateMe = (patch: Partial<Pick<User, 'display_name' | 'email' | 'phone' | 'timezone' | 'notify_push' | 'notify_email' | 'clock24'>>) =>
     this.call<Me>('PUT', '/api/v1/me', patch);
   setPushToken = (pushToken: string) => this.call<void>('PUT', '/api/v1/push-token', { push_token: pushToken });
   testNotification = () => this.call<{ result: string }>('POST', '/api/v1/test-notification');

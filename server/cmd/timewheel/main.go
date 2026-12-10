@@ -32,6 +32,7 @@ import (
 	"timewheel/internal/api"
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
+	"timewheel/internal/live"
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
 	"timewheel/internal/tasks"
@@ -135,7 +136,8 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	}
 	taskSvc := &tasks.Service{Store: st, Notify: &notify.Dispatcher{Channels: channels, Log: logger}, BaseURL: cfg.BaseURL, Log: logger}
 
-	site, err := web.New(web.Config{Store: st, Auth: authSvc, Tasks: taskSvc, DefaultTimezone: defaultTZ,
+	hub := live.New(st, logger)
+	site, err := web.New(web.Config{Store: st, Auth: authSvc, Tasks: taskSvc, Live: hub, DefaultTimezone: defaultTZ,
 		InsecureCookies: cfg.InsecureCookies, Version: version, Log: logger})
 	if err != nil {
 		return err
@@ -145,11 +147,13 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go taskSvc.Run(ctx)
+	go hub.Run(ctx)
 	go cleanup(ctx, authSvc, logger)
 
 	srv := &http.Server{Addr: cfg.Addr, Handler: site, ErrorLog: logger,
 		ReadHeaderTimeout: config.HTTPReadHeaderTimeout, ReadTimeout: config.HTTPReadTimeout,
 		WriteTimeout: config.HTTPWriteTimeout, IdleTimeout: config.HTTPIdleTimeout}
+	srv.RegisterOnShutdown(hub.Close) // open pages' update streams would hold up the shutdown
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	logger.Printf("timewheel %s listening on http://%s (data in %s)", version, cfg.Addr, dir)

@@ -50,7 +50,7 @@ func (a *API) bookJSON(u store.User, b store.Book) (BookJSON, error) {
 		FamilyName: b.FamilyName, RecipeCount: b.RecipeCount, CanEdit: tasks.CanEditBook(u, b),
 		CanDelete: tasks.CanDeleteBook(u, b), CanImport: tasks.CanImportBook(u, b), Recipes: []RecipeJSON{}}
 	for _, r := range rs {
-		j := RecipeJSON{ID: r.ID, Title: r.Title, Notes: r.Notes, Schedule: tasks.DescribeRecipe(r)}
+		j := RecipeJSON{ID: r.ID, Title: r.Title, Notes: r.Notes, Schedule: tasks.DescribeRecipe(r, u.Clock24)}
 		if out.CanEdit {
 			j.State = tasks.RecipeState(u, r)
 			if j.State != "none" {

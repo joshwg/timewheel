@@ -8,7 +8,7 @@
 <link rel="icon" href="{{asset "icon.svg"}}" type="image/svg+xml">
 <script src="{{asset "app.js"}}" defer></script>
 </head>
-<body>
+<body{{if .User}} data-signed-in{{end}}>
 <header class="bar">
   <a class="brand" href="/">
     <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">

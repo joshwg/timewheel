@@ -117,8 +117,15 @@ func (d *Dispatcher) SendVia(ctx context.Context, u store.User, k string, m Mess
 // short summary for the task's history, such as "push ×2, email to Ann".
 // A failed channel is logged and noted, not fatal: the others still go.
 func (d *Dispatcher) Send(ctx context.Context, users []store.User, m Message) string {
+	return d.SendEach(ctx, users, func(store.User) Message { return m })
+}
+
+// SendEach is Send with a message made for each user (in their own
+// clock, say).
+func (d *Dispatcher) SendEach(ctx context.Context, users []store.User, msg func(store.User) Message) string {
 	var parts []string
 	for _, u := range users {
+		m := msg(u)
 		var got, why []string
 		explain := func(c Channel) {
 			if e, ok := c.(Explainer); ok {

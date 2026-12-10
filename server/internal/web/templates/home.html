@@ -35,7 +35,7 @@
   <a href="/{{with .Data.When}}?when={{.}}{{end}}" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
 </form>
 {{end}}
-<div data-live-results aria-live="polite">
+<div data-live-results data-live="tasks" aria-live="polite">
 {{if .Data.Q}}
 <p class="hint search-count">
   {{if eq .Data.Total 0}}No task has “{{.Data.Q}}” in its name.
@@ -71,7 +71,7 @@
 </section>
 {{end}}
 </div>
-<section class="today">
+<section class="today" data-live="today">
   <div class="section-head"><h2>Today</h2><a href="/activity">All activity</a></div>
   {{if .Data.Today}}
   {{template "activity" (activityIn .Data.Today .User.Timezone)}}

@@ -186,7 +186,7 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	inBook := map[string]bool{}
 	for _, rc := range rs {
-		row := recipeRow{R: rc, Schedule: tasks.DescribeRecipe(rc)}
+		row := recipeRow{R: rc, Schedule: tasks.DescribeRecipe(rc, u.Clock24)}
 		if d.CanEdit {
 			row.State = tasks.RecipeState(u, rc)
 			if row.State == "on" {

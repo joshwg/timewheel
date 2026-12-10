@@ -28,7 +28,7 @@
   <a href="/books" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
 </form>
 
-<div data-live-results aria-live="polite">
+<div data-live-results data-live="books" aria-live="polite">
 <section>
   <h2>Your books</h2>
   {{if .Data.Mine}}{{template "bookTree" .Data.Mine}}

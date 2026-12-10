@@ -27,6 +27,7 @@ import (
 
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
+	"timewheel/internal/live"
 	"timewheel/internal/schedule"
 	"timewheel/internal/store"
 	"timewheel/internal/tasks"
@@ -43,6 +44,9 @@ type Config struct {
 	Store *store.Store
 	Auth  *auth.Service
 	Tasks *tasks.Service
+	// Live tells open pages when to refresh themselves (GET /events); nil
+	// turns that off.
+	Live *live.Hub
 	// DefaultTimezone is a new user's time zone.
 	DefaultTimezone string
 	// InsecureCookies drops the Secure flag from the session cookie, for
@@ -55,7 +59,7 @@ type Config struct {
 // Server serves the website.
 type Server struct {
 	cfg     Config
-	pages   map[string]*template.Template
+	pages   [2]map[string]*template.Template // by clock: AM/PM, then 24-hour
 	Mux     *http.ServeMux
 	started time.Time
 }
@@ -68,13 +72,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = log.Default()
 	}
-	s := &Server{cfg: cfg, pages: map[string]*template.Template{}, Mux: http.NewServeMux(), started: time.Now()}
-	for _, name := range pageNames {
-		t, err := template.New("").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+name+".html")
-		if err != nil {
-			return nil, err
+	s := &Server{cfg: cfg, Mux: http.NewServeMux(), started: time.Now()}
+	for i, h24 := range []bool{false, true} {
+		s.pages[i] = map[string]*template.Template{}
+		for _, name := range pageNames {
+			t, err := template.New("").Funcs(funcs).Funcs(clockFuncs(h24)).
+				ParseFS(templateFS, "templates/layout.html", "templates/partials.html", "templates/"+name+".html")
+			if err != nil {
+				return nil, err
+			}
+			s.pages[i][name] = t
 		}
-		s.pages[name] = t
 	}
 	static, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -119,6 +127,7 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /books/{id}/recipes/{rid}/on", s.user(s.recipeOn))
 
 	m.HandleFunc("GET /activity", s.user(s.activityPage))
+	m.HandleFunc("GET /events", s.events)
 
 	m.HandleFunc("GET /account", s.user(s.accountPage))
 	m.HandleFunc("POST /account/profile", s.user(s.saveProfile))
@@ -320,7 +329,14 @@ func currentUser(r *http.Request) store.User {
 func (s *Server) user(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := s.sessionToken(r)
-		sess, err := s.cfg.Auth.Authenticate(token)
+		// A page refreshing itself (app.js, after GET /events) doesn't
+		// count as use: it mustn't keep an unattended browser signed in.
+		refresh := isLiveRefresh(r)
+		check := s.cfg.Auth.Authenticate
+		if refresh {
+			check = s.cfg.Auth.Peek
+		}
+		sess, err := check(token)
 		if err != nil {
 			if !errors.Is(err, auth.ErrNoSession) {
 				s.serverError(w, err)
@@ -336,7 +352,9 @@ func (s *Server) user(next http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
 			return
 		}
-		s.setSessionCookie(w, token, sess.ExpiresAt)
+		if !refresh {
+			s.setSessionCookie(w, token, sess.ExpiresAt)
+		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess.User)))
 	}
 }
@@ -428,8 +446,12 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if u := currentUser(r); u.ID != 0 {
 		p.User = &u
 	}
+	clock := 0 // the AM/PM pages, or with a 24-hour clock 1
+	if p.User != nil && p.User.Clock24 {
+		clock = 1
+	}
 	var buf strings.Builder
-	if err := s.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
+	if err := s.pages[clock][name].ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.serverError(w, err)
 		return
 	}
@@ -459,24 +481,25 @@ func (s *Server) serverError(w http.ResponseWriter, err error) {
 
 // ---- template helpers ----
 
+// clockFuncs are the helpers that write times of day, on a 24-hour clock
+// when h24 is set: each page is parsed once per clock, and the viewer's
+// choice (store.User.Clock24) picks which to run.
+func clockFuncs(h24 bool) template.FuncMap {
+	return template.FuncMap{
+		// when formats a time in a zone: "Tue Dec 8, 9:00 AM" (or 09:00),
+		// with the year when it isn't this year.
+		"when": func(t *time.Time, tz string) string {
+			if t == nil {
+				return "—"
+			}
+			return tasks.FormatWhen(*t, tz, h24)
+		},
+		"describe": func(t store.Task) string { return t.Rule.Describe(h24) },
+	}
+}
+
 var funcs = template.FuncMap{
 	"asset": asset,
-	// when formats a time in a zone: "Tue Dec 8, 9:00 AM", with the year
-	// when it isn't this year.
-	"when": func(t *time.Time, tz string) string {
-		if t == nil {
-			return "—"
-		}
-		loc, err := time.LoadLocation(tz)
-		if err != nil {
-			loc = time.UTC
-		}
-		lt := t.In(loc)
-		if lt.Year() != time.Now().In(loc).Year() {
-			return lt.Format("Mon Jan 2 2006, 3:04 PM")
-		}
-		return lt.Format("Mon Jan 2, 3:04 PM")
-	},
 	// relative says roughly how long until or since t: "in 3 hours", "2 days ago".
 	"relative": func(t *time.Time) string {
 		if t == nil {
@@ -484,9 +507,8 @@ var funcs = template.FuncMap{
 		}
 		return relative(time.Until(*t))
 	},
-	"date":     func(t time.Time) string { return t.Format("2006-01-02") },
-	"describe": func(t store.Task) string { return t.Rule.Describe() },
-	"status":   func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
+	"date":   func(t time.Time) string { return t.Format("2006-01-02") },
+	"status": func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
 	"canDelete": func(u *store.User, t store.Task) bool {
 		return u != nil && tasks.CanDelete(*u, t)
 	},

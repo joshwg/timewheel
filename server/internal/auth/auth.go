@@ -216,6 +216,21 @@ func (s *Service) StartSession(userID int64) (string, time.Time, error) {
 
 // Authenticate returns the session for token, its end moved SessionIdle
 // ahead (but not past SessionMaxAge from its start).
+// Peek checks a web session like Authenticate but doesn't extend it: for
+// requests the page makes by itself (live updates), which mustn't keep an
+// unattended browser signed in.
+func (s *Service) Peek(token string) (store.Session, error) {
+	if token == "" {
+		return store.Session{}, ErrNoSession
+	}
+	now := s.now()
+	sess, err := s.Store.SessionByHash(hashToken(token), now)
+	if errors.Is(err, store.ErrNotFound) || err == nil && !now.Before(sess.CreatedAt.Add(config.SessionMaxAge)) {
+		return store.Session{}, ErrNoSession
+	}
+	return sess, err
+}
+
 func (s *Service) Authenticate(token string) (store.Session, error) {
 	if token == "" {
 		return store.Session{}, ErrNoSession

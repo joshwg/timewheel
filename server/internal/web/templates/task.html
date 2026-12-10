@@ -1,6 +1,7 @@
 {{define "content"}}
 {{$t := .Data.Task}}{{$s := status $t .Now}}
 <p class="crumbs"><a href="/">← Tasks</a></p>
+<div data-live="task">
 <div class="page-head">
   <h1>{{$t.Title}} <span class="pill {{$s}}">{{$s}}</span></h1>
   <a class="button ghost" href="/tasks/{{$t.ID}}/edit">Edit</a>
@@ -41,6 +42,7 @@
   </div>
 </section>
 </div>
+</div>
 {{with .Data.Books}}
 <form method="post" action="/tasks/{{$t.ID}}/book" class="row add-to-book">
   <select name="book" aria-label="Recipe book" required>
@@ -50,7 +52,7 @@
   <button class="ghost">Add</button>
 </form>
 {{end}}
-<section>
+<section data-live="history">
   <h2>History</h2>
   {{if .Data.Events}}
   <ol class="history">

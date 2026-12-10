@@ -14,7 +14,7 @@
 <p class="hint">{{if $b.FamilyName}}{{$b.FamilyName}} · {{end}}made by {{$b.OwnerName}} · {{$b.RecipeCount}} task{{if ne $b.RecipeCount 1}}s{{end}}</p>
 {{with $b.Description}}<p class="notes book-about">{{.}}</p>{{end}}
 
-<section>
+<section data-live="recipes">
   <div class="page-head">
     <h2>Tasks</h2>
     {{if and $d.CanEdit $d.Recipes}}

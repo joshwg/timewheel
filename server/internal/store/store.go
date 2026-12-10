@@ -30,6 +30,9 @@ var (
 // Store is an open database.
 type Store struct {
 	db *sql.DB
+	// changed gets a token after each write that committed (it never
+	// blocks: one waiting token stands for any number of writes).
+	changed chan struct{}
 }
 
 // migrations are the schema changes in order; the database's user_version
@@ -188,6 +191,9 @@ var migrations = []string{
 	CREATE INDEX activity_family ON activity(family_id, id);
 	CREATE INDEX activity_owner ON activity(owner_id, id);
 	CREATE INDEX activity_at ON activity(at);`,
+
+	// 5: a user's choice of a 24-hour clock over AM/PM.
+	`ALTER TABLE users ADD COLUMN clock24 INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Open opens (creating if missing) the database at path and brings its
@@ -208,7 +214,7 @@ func Open(path string) (*Store, error) {
 	// One connection: SQLite has one writer anyway, and this keeps
 	// transactions from waiting on each other's locks.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, changed: make(chan struct{}, 1)}
 	if err := s.migrate(); err != nil {
 		return nil, errors.Join(fmt.Errorf("migrate %s: %w", path, err), db.Close())
 	}
@@ -255,8 +261,23 @@ func (s *Store) tx(fn func(*sql.Tx) error) error {
 		}
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.poke()
+	return nil
 }
+
+func (s *Store) poke() {
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Changed has a token whenever something was written since it was last
+// read: live.Hub waits on it to look for new activity.
+func (s *Store) Changed() <-chan struct{} { return s.changed }
 
 // affected turns "no row changed" into ErrNotFound.
 func affected(res sql.Result, err error) error {

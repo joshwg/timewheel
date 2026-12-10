@@ -24,6 +24,7 @@ type User struct {
 	Timezone    string
 	NotifyPush  bool
 	NotifyEmail bool
+	Clock24     bool // shows times as 18:30 rather than 6:30 PM
 	CreatedAt   time.Time
 }
 
@@ -43,7 +44,7 @@ func (u User) InFamily(id *int64) bool {
 // userCols are the columns scanUser reads, with the users table as u and
 // families joined as f.
 const userCols = `u.id, u.username, u.display_name, u.email, u.phone, u.sms_opt_in_at, u.is_admin, u.disabled,
-	u.family_id, COALESCE(f.name, ''), u.timezone, u.notify_push, u.notify_email, u.created_at`
+	u.family_id, COALESCE(f.name, ''), u.timezone, u.notify_push, u.notify_email, u.clock24, u.created_at`
 
 const userFrom = ` FROM users u LEFT JOIN families f ON f.id = u.family_id `
 
@@ -54,7 +55,7 @@ func scanUser(row scanner, extra ...any) (User, error) {
 	var optIn, family sql.NullInt64
 	var created int64
 	dest := append([]any{&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.Phone, &optIn, &u.IsAdmin, &u.Disabled,
-		&family, &u.FamilyName, &u.Timezone, &u.NotifyPush, &u.NotifyEmail, &created}, extra...)
+		&family, &u.FamilyName, &u.Timezone, &u.NotifyPush, &u.NotifyEmail, &u.Clock24, &created}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return User{}, notFound(err)
 	}
@@ -153,12 +154,13 @@ type Profile struct {
 	Timezone    string
 	NotifyPush  bool
 	NotifyEmail bool
+	Clock24     bool
 }
 
 // UpdateProfile saves a user's own settings.
 func (s *Store) UpdateProfile(id int64, p Profile) error {
-	return affected(s.db.Exec(`UPDATE users SET display_name = ?, email = ?, phone = ?, timezone = ?, notify_push = ?, notify_email = ?
-		WHERE id = ?`, p.DisplayName, p.Email, p.Phone, p.Timezone, p.NotifyPush, p.NotifyEmail, id))
+	return affected(s.db.Exec(`UPDATE users SET display_name = ?, email = ?, phone = ?, timezone = ?, notify_push = ?, notify_email = ?,
+		clock24 = ? WHERE id = ?`, p.DisplayName, p.Email, p.Phone, p.Timezone, p.NotifyPush, p.NotifyEmail, p.Clock24, id))
 }
 
 // AdminUpdate is what an administrator may change about a user.

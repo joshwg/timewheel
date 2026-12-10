@@ -216,9 +216,10 @@ func (r Rule) First(from time.Time, loc *time.Location) (time.Time, bool) {
 // weekdayShort are the day abbreviations Describe uses.
 var weekdayShort = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
 
-// Describe says the rule in words: "Every 2 weeks on Mon, Thu at 9:00 AM".
-func (r Rule) Describe() string {
-	at := " at " + FormatTimeOfDay(r.TimeOfDay)
+// Describe says the rule in words: "Every 2 weeks on Mon, Thu at 9:00 AM",
+// or with h24 "... at 09:00".
+func (r Rule) Describe(h24 bool) string {
+	at := " at " + FormatTimeOfDay(r.TimeOfDay, h24)
 	unit := func(one string) string {
 		if r.Every == 1 {
 			return "Every " + one
@@ -268,9 +269,19 @@ func ordinalDay(d int) string {
 	return fmt.Sprintf("%d%s", d, suffix)
 }
 
-// FormatTimeOfDay writes minutes after midnight as "9:05 AM".
-func FormatTimeOfDay(m int) string {
-	return time.Date(2000, 1, 1, m/60, m%60, 0, 0, time.UTC).Format("3:04 PM")
+// ClockLayout is the time.Format layout for a time of day: "3:04 PM", or
+// with h24 (a 24-hour clock) "15:04".
+func ClockLayout(h24 bool) string {
+	if h24 {
+		return "15:04"
+	}
+	return "3:04 PM"
+}
+
+// FormatTimeOfDay writes minutes after midnight as "9:05 AM", or with h24
+// as "09:05".
+func FormatTimeOfDay(m int, h24 bool) string {
+	return time.Date(2000, 1, 1, m/60, m%60, 0, 0, time.UTC).Format(ClockLayout(h24))
 }
 
 // ParseTimeOfDay reads "HH:MM" (24-hour, as an HTML time input sends it).

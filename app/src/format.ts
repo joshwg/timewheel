@@ -1,5 +1,25 @@
 // Formatting dates for display.
 
+// The signed-in user's choice of a 24-hour clock (User.clock24); App sets
+// it whenever the profile loads or changes.
+let h24 = false;
+export function setClock24(on: boolean) {
+  h24 = on;
+}
+export function clock24(): boolean {
+  return h24;
+}
+
+// The Intl options for a time of day on the user's clock: "7:30 AM" or "07:30".
+function clockOpts(): Intl.DateTimeFormatOptions {
+  return h24 ? { hour: '2-digit', minute: '2-digit', hour12: false } : { hour: 'numeric', minute: '2-digit', hour12: true };
+}
+
+// "7:30 AM" (or "07:30") from a Date, in the phone's zone.
+export function clockTime(d: Date): string {
+  return d.toLocaleTimeString(undefined, clockOpts());
+}
+
 // "in 3 hours", "2 days ago", "now".
 export function relative(iso: string | null, now = Date.now()): string {
   if (!iso) return '';
@@ -19,7 +39,7 @@ function plural(n: number, unit: string): string {
   return n === 1 ? `1 ${unit}` : `${n} ${unit}s`;
 }
 
-// "Fri Dec 11, 7:30 AM" in the task's time zone.
+// "Fri Dec 11, 7:30 AM" (or "07:30") in the task's time zone.
 export function when(iso: string | null, timeZone?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -27,8 +47,7 @@ export function when(iso: string | null, timeZone?: string): string {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
+    ...clockOpts(),
   };
   if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
   try {
@@ -66,9 +85,9 @@ export function fromParts(date: string, time: string): Date {
   return new Date(y || 2000, (m || 1) - 1, d || 1, hh || 0, mm || 0);
 }
 
-// "7:30 AM" from HH:MM.
+// "7:30 AM" (or "07:30") from HH:MM.
 export function prettyTime(time: string): string {
-  return fromParts('2000-01-01', time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return clockTime(fromParts('2000-01-01', time));
 }
 
 // "Tue, Dec 8, 2026" from YYYY-MM-DD.

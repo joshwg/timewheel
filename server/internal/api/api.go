@@ -176,12 +176,13 @@ type UserJSON struct {
 	Timezone    string `json:"timezone"`
 	NotifyPush  bool   `json:"notify_push"`
 	NotifyEmail bool   `json:"notify_email"`
+	Clock24     bool   `json:"clock24"`
 	IsAdmin     bool   `json:"is_admin"`
 }
 
 func userJSON(u store.User) UserJSON {
 	return UserJSON{ID: u.ID, Username: u.Username, Name: u.Name(), DisplayName: u.DisplayName, Email: u.Email,
-		Phone: u.Phone, Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, IsAdmin: u.IsAdmin}
+		Phone: u.Phone, Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, Clock24: u.Clock24, IsAdmin: u.IsAdmin}
 }
 
 // MemberJSON is a family member.
@@ -220,7 +221,7 @@ type TaskJSON struct {
 }
 
 func taskJSON(u store.User, t store.Task, now time.Time) TaskJSON {
-	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(), Status: tasks.Status(t, now),
+	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(u.Clock24), Status: tasks.Status(t, now),
 		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
 		Shared: t.FamilyID != nil, FamilyName: t.FamilyName, AssigneeID: t.AssigneeID, AssigneeName: t.AssigneeName,
 		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), Input: tasks.InputFor(t)}
@@ -317,7 +318,7 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 	u := from(r).User
 	in := store.Profile{DisplayName: u.DisplayName, Email: u.Email, Phone: u.Phone, Timezone: u.Timezone,
-		NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail}
+		NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, Clock24: u.Clock24}
 	// Only the fields sent change.
 	var patch struct {
 		DisplayName *string `json:"display_name"`
@@ -326,6 +327,7 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 		Timezone    *string `json:"timezone"`
 		NotifyPush  *bool   `json:"notify_push"`
 		NotifyEmail *bool   `json:"notify_email"`
+		Clock24     *bool   `json:"clock24"`
 	}
 	if !read(w, r, &patch) {
 		return
@@ -344,6 +346,9 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.NotifyEmail != nil {
 		in.NotifyEmail = *patch.NotifyEmail
+	}
+	if patch.Clock24 != nil {
+		in.Clock24 = *patch.Clock24
 	}
 	if err := auth.ValidateProfile(in); err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())

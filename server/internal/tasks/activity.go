@@ -94,6 +94,19 @@ func (s *Service) RemoveDevice(u store.User, ownerID, id int64) error {
 
 // ---- listing ----
 
+// CanSeeActivity says whether u may see entry a (only its family, owner
+// and private filled in is enough): their own, their family's unless
+// private, and as an administrator anyone's.
+func CanSeeActivity(u store.User, a store.Activity) bool {
+	switch {
+	case u.IsAdmin, a.OwnerID != nil && *a.OwnerID == u.ID:
+		return true
+	case a.Private || a.FamilyID == nil || u.FamilyID == nil:
+		return false
+	}
+	return *a.FamilyID == *u.FamilyID
+}
+
 // ActivityTypes are the log's filters: subject types, and "notified" for
 // the notifications tasks sent.
 var ActivityTypes = []struct{ Key, Label string }{
