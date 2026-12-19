@@ -55,7 +55,11 @@ type Recipe struct {
 	TaskOwnerID  int64
 	TaskFamilyID *int64
 	TaskPaused   bool
-	TaskFinished bool // no occurrence left
+	// TaskPausedUntil is when its paused task resumes on its own (nil:
+	// when someone resumes it), in the task's zone TaskTimezone.
+	TaskPausedUntil *time.Time
+	TaskTimezone    string
+	TaskFinished    bool // no occurrence left
 }
 
 const bookCols = `b.id, b.owner_id, b.family_id, b.name, b.description, b.public, b.created_at, b.updated_at,
@@ -177,7 +181,7 @@ func (s *Store) DeleteBook(id int64) error {
 
 const recipeCols = `r.id, r.book_id, r.position, r.title, r.notes, r.repeat, r.every, r.weekdays, r.month_day, r.month,
 	r.time_of_day, r.reminder_max, r.reminder_interval_hours, t.id, COALESCE(t.owner_id, 0), t.family_id,
-	COALESCE(t.paused, 0), t.id IS NOT NULL AND t.due_at IS NULL`
+	COALESCE(t.paused, 0), t.id IS NOT NULL AND t.due_at IS NULL, t.paused_until, COALESCE(t.timezone, '')`
 
 const recipeFrom = ` FROM recipes r LEFT JOIN tasks t ON t.id = r.task_id `
 
@@ -185,14 +189,15 @@ func scanRecipe(row scanner) (Recipe, error) {
 	var r Recipe
 	var repeat string
 	var month int
-	var task, family sql.NullInt64
+	var task, family, pausedUntil sql.NullInt64
 	err := row.Scan(&r.ID, &r.BookID, &r.Position, &r.Title, &r.Notes, &repeat, &r.Rule.Every, &r.Rule.Weekdays,
 		&r.Rule.MonthDay, &month, &r.Rule.TimeOfDay, &r.ReminderMax, &r.ReminderIntervalHours,
-		&task, &r.TaskOwnerID, &family, &r.TaskPaused, &r.TaskFinished)
+		&task, &r.TaskOwnerID, &family, &r.TaskPaused, &r.TaskFinished, &pausedUntil, &r.TaskTimezone)
 	if err != nil {
 		return Recipe{}, notFound(err)
 	}
 	r.Rule.Repeat, r.Rule.Month = schedule.Repeat(repeat), time.Month(month)
+	r.TaskPausedUntil = fromNull(pausedUntil)
 	r.TaskID, r.TaskFamilyID = idFromNull(task), idFromNull(family)
 	return r, nil
 }

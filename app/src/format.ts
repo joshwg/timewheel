@@ -57,6 +57,24 @@ export function when(iso: string | null, timeZone?: string): string {
   }
 }
 
+// "Mon Jan 18" (with the year when it isn't this year): the day a pause
+// ends, in the task's time zone.
+export function day(iso: string, timeZone?: string): string {
+  const d = new Date(iso);
+  const opts: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  try {
+    return d.toLocaleDateString(undefined, { ...opts, timeZone });
+  } catch {
+    return d.toLocaleDateString(undefined, opts);
+  }
+}
+
+// pausedText says how a task is paused: "Paused" or "Paused until Mon Jan 18".
+export function pausedText(until: string | null | undefined, timeZone?: string): string {
+  return until ? `Paused until ${day(until, timeZone)}` : 'Paused';
+}
+
 // The phone's own time zone, for new tasks and settings.
 export function deviceTimeZone(): string {
   try {

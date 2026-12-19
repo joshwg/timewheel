@@ -387,8 +387,9 @@ func (s *Service) RemoveTaskFromBook(u store.User, bookID, taskID int64) error {
 // ---- turning tasks on and off ----
 
 // SetRecipeOn turns a recipe's task on (resumed, or made from the recipe
-// when there is none u can see) or off (paused).
-func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool) error {
+// when there is none u can see) or off (paused for the length p says; a
+// paused one gets its new end).
+func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool, p PauseFor) error {
 	b, err := s.editableBook(u, bookID)
 	if err != nil {
 		return err
@@ -397,17 +398,24 @@ func (s *Service) SetRecipeOn(u store.User, bookID, recipeID int64, on bool) err
 	if err != nil {
 		return err
 	}
-	changed, err := s.setRecipeOn(u, b, r, on)
+	changed, err := s.setRecipeOn(u, b, r, on, p)
 	if err == nil && changed {
-		s.logBook(u, b, onWords(on), r.Title)
-		s.tellBook(u, b, onWords(on)+" "+quote(r.Title)+" in the task list "+quote(b.Name))
+		s.logBook(u, b, onWords(on, p), r.Title)
+		s.tellBook(u, b, onWords(on, p)+" "+quote(r.Title)+" in the task list "+quote(b.Name))
 	}
 	return err
 }
 
-func onWords(on bool) string {
-	if on {
+// onWords says what turning tasks on or off did: "turned on", "paused",
+// or "paused for a week" and so on.
+func onWords(on bool, p PauseFor) string {
+	switch {
+	case on:
 		return "turned on"
+	case p.For == "date":
+		return "paused until " + p.Until
+	case p.For != "" && p.For != "forever":
+		return "paused for a " + p.For
 	}
 	return "paused"
 }
@@ -415,7 +423,7 @@ func onWords(on bool) string {
 // setRecipeOn does SetRecipeOn for one recipe of b and reports whether
 // it changed anything. A task it makes is the book owner's when an
 // administrator turns it on for them.
-func (s *Service) setRecipeOn(u store.User, b store.Book, r store.Recipe, on bool) (bool, error) {
+func (s *Service) setRecipeOn(u store.User, b store.Book, r store.Recipe, on bool, p PauseFor) (bool, error) {
 	state := RecipeState(u, r)
 	switch {
 	case state == "none" && on:
@@ -434,16 +442,16 @@ func (s *Service) setRecipeOn(u store.User, b store.Book, r store.Recipe, on boo
 		t.Title = NumberedTitle(t.Title, taken)
 		_, err = s.Store.CreateTaskForRecipe(t, r.ID, u.ID, s.now())
 		return err == nil, err
-	case state == "none", state == "finished", (state == "on") == on:
+	case state == "none", state == "finished", state == "on" && on:
 		return false, nil
 	}
-	_, changed, err := s.setPaused(u, *r.TaskID, !on)
+	_, changed, err := s.setPaused(u, *r.TaskID, !on, p) // a paused one may get a new end
 	return changed, err
 }
 
-// SetBookOn turns every recipe in a book on or off, and returns how many
-// it changed.
-func (s *Service) SetBookOn(u store.User, bookID int64, on bool) (int, error) {
+// SetBookOn turns every recipe in a book on or off (paused for the length
+// p says), and returns how many it changed.
+func (s *Service) SetBookOn(u store.User, bookID int64, on bool, p PauseFor) (int, error) {
 	b, err := s.editableBook(u, bookID)
 	if err != nil {
 		return 0, err
@@ -455,12 +463,12 @@ func (s *Service) SetBookOn(u store.User, bookID int64, on bool) (int, error) {
 	n := 0
 	defer func() {
 		if n > 0 {
-			s.logBook(u, b, onWords(on), fmt.Sprintf("%d task(s)", n))
-			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the task list %s", onWords(on), n, quote(b.Name)))
+			s.logBook(u, b, onWords(on, p), fmt.Sprintf("%d task(s)", n))
+			s.tellBook(u, b, fmt.Sprintf("%s %d task(s) in the task list %s", onWords(on, p), n, quote(b.Name)))
 		}
 	}()
 	for _, r := range recipes {
-		changed, err := s.setRecipeOn(u, b, r, on)
+		changed, err := s.setRecipeOn(u, b, r, on, p)
 		if err != nil {
 			return n, fmt.Errorf("%s: %w", r.Title, err)
 		}

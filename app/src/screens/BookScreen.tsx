@@ -6,9 +6,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Switch, Text, View, KeyboardAvoidingView } from 'react-native';
 
-import type { Api, Book, BookInput, Recipe, Task } from '../api';
+import type { Api, Book, BookInput, PauseFor, Recipe, Task } from '../api';
 import { addToBookAsking } from '../bookAdd';
 import { useTheme } from '../theme';
+import { pausedText } from '../format';
+import { PauseMenu } from '../PauseMenu';
 import { Button, Card, ErrorText, Field, Header, Hint, Label } from '../ui';
 
 type Props = {
@@ -205,6 +207,7 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
 
   const on = book?.recipes.filter((r) => r.state === 'on').length ?? 0;
   const off = book?.recipes.filter((r) => r.state === 'paused' || r.state === 'none').length ?? 0;
+  const paused = book?.recipes.filter((r) => r.state === 'paused').length ?? 0;
 
   const recipeRow = (r: Recipe) => (
     <View key={r.id} style={[styles.recipe, { borderColor: t.line, borderLeftColor: r.state === 'on' ? t.accent : t.paused }]}>
@@ -212,13 +215,23 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
         {/* Accent: tapping opens its task. */}
         <Text style={[styles.title, { color: r.task_id ? t.accent : t.fg }]}>{r.title}</Text>
         <Text style={{ color: t.muted, fontSize: 13 }}>{r.schedule}</Text>
-        {r.state ? <Text style={{ color: r.state === 'on' ? t.accent : t.paused, fontSize: 13 }}>{stateText[r.state]}</Text> : null}
+        {r.state ? (
+          <Text style={{ color: r.state === 'on' ? t.accent : t.paused, fontSize: 13 }}>
+            {r.state === 'paused' ? pausedText(r.paused_until) : stateText[r.state]}
+          </Text>
+        ) : null}
       </Pressable>
       {book?.can_edit ? (
         <View style={styles.actions}>
-          {r.state === 'on' ? (
-            <Button small kind="ghost" title="Pause" busy={busy === `r${r.id}`} onPress={() => run(`r${r.id}`, () => api.setRecipeOn(book.id, r.id, false))} />
-          ) : r.state !== 'finished' ? (
+          {r.state === 'on' || r.state === 'paused' ? (
+            <PauseMenu
+              small
+              title={r.state === 'paused' ? 'Change pause' : 'Pause'}
+              busy={busy === `p${r.id}`}
+              onPause={(p: PauseFor) => run(`p${r.id}`, () => api.setRecipeOn(book.id, r.id, false, p))}
+            />
+          ) : null}
+          {r.state === 'on' ? null : r.state !== 'finished' ? (
             <Button small title="Turn on" busy={busy === `r${r.id}`} onPress={() => run(`r${r.id}`, () => api.setRecipeOn(book.id, r.id, true))} />
           ) : null}
           <Button
@@ -270,7 +283,14 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
               {book.can_edit && book.recipes.length > 0 ? (
                 <View style={styles.actions}>
                   {off > 0 ? <Button small title="Turn on all" busy={busy === 'all'} onPress={() => run('all', () => api.setBookOn(book.id, true), 'Turned on.')} /> : null}
-                  {on > 0 ? <Button small kind="ghost" title="Pause all" busy={busy === 'none'} onPress={() => run('none', () => api.setBookOn(book.id, false), 'Paused.')} /> : null}
+                  {on > 0 || paused > 0 ? (
+                    <PauseMenu
+                      small
+                      title="Pause all"
+                      busy={busy === 'none'}
+                      onPause={(p: PauseFor) => run('none', () => api.setBookOn(book.id, false, p), 'Paused.')}
+                    />
+                  ) : null}
                 </View>
               ) : null}
             </View>

@@ -20,12 +20,12 @@ import { dismissTask, intentOf, type NotificationAction, type NotificationIntent
 import { BookScreen } from './src/screens/BookScreen';
 import { setClock24 } from './src/format';
 import { ActivityScreen } from './src/screens/ActivityScreen';
-import { BooksScreen } from './src/screens/BooksScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PinScreen } from './src/screens/PinScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { TaskDetailScreen } from './src/screens/TaskDetailScreen';
 import { TaskFormScreen } from './src/screens/TaskFormScreen';
+import { TaskAdminScreen } from './src/screens/TaskAdminScreen';
 import { TaskListScreen } from './src/screens/TaskListScreen';
 import { clearSession, hasPin, loadSession, saveSession, type Session } from './src/storage';
 import { useTheme } from './src/theme';
@@ -244,8 +244,6 @@ function Main() {
           <TaskListScreen
             api={api}
             me={me?.user.id ?? 0}
-            username={me?.user.username ?? ''}
-            inFamily={!!me?.family}
             reloadKey={reloadKey}
             banner={banner}
             onOpen={(id) => {
@@ -254,7 +252,7 @@ function Main() {
             }}
             onNew={() => push({ name: 'form', editing: null })}
             onSettings={() => push({ name: 'settings' })}
-            onBooks={() => push({ name: 'books' })}
+            onAdmin={() => push({ name: 'books' })}
             onActivity={() => push({ name: 'activity' })}
             onOpenBook={(id) => push({ name: 'book', id })}
             onError={onError}
@@ -274,12 +272,18 @@ function Main() {
         break;
       case 'books':
         screen = (
-          <BooksScreen
+          <TaskAdminScreen
             api={api}
             reloadKey={reloadKey}
+            me={me?.user.id ?? 0}
+            inFamily={!!me?.family}
             onBack={pop}
-            onOpen={(id) => push({ name: 'book', id })}
-            onNew={() => push({ name: 'book', id: null })}
+            onOpenTask={(id) => push({ name: 'task', id })}
+            onEditTask={(detail) => push({ name: 'form', editing: detail })}
+            onNewTask={() => push({ name: 'form', editing: null })}
+            onOpenBook={(id) => push({ name: 'book', id })}
+            onNewBook={() => push({ name: 'book', id: null })}
+            onChanged={reload}
             onError={onError}
           />
         );

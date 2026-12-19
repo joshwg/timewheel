@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,85 +15,22 @@ import (
 	"timewheel/internal/tasks"
 )
 
-// ---- home: the task list ----
+// ---- home: today's tasks ----
 
+// homeData is the Tasks page: what's due or done today, what's coming up,
+// and today's activity. Searching and filtering are on the Task Admin page
+// (taskSearch).
 type homeData struct {
-	// Books are the user's recipe books, to drag tasks onto and filter by;
-	// InBooks the books that hold each task.
-	Books   []store.Book
-	InBooks map[int64][]store.BookLink
-	// HidePaused leaves paused tasks out (the "Hide paused tasks" box,
-	// remembered in a cookie); PausedHidden is how many it left out.
-	HidePaused   bool
-	PausedHidden int
-	Due          []store.Task   // announced or overdue
-	DoneToday    []store.Task   // marked done today and not due again yet (also listed below)
-	Undo         map[int64]bool // DoneToday tasks whose done can be undone
-	Upcoming     []store.Task
-	Inactive     []store.Task // paused or finished
-	F            tasks.Filter // the search, filters and sort order
-	Params       []param      // F as form fields, for other forms on the page
-	Frames       []frameLink
-	Opts         filterOptions
-	InFamily     bool // the Who filter matters
-	Any          bool // the user has tasks at all, before searching
-	// A search shows a few matches at first: Shown of Total.
-	Shown, Total int
-	AllURL       string // shows every match; "" when the search is too short
-	MinChars     int    // how long a search must be to show every match
+	InBooks   map[int64][]store.BookLink // the task lists holding each task
+	Due       []store.Task               // announced or overdue
+	DoneToday []store.Task               // marked done today and not due again yet (also listed below)
+	Undo      map[int64]bool             // DoneToday tasks whose done can be undone
+	Upcoming  []store.Task
+	Any       bool // the user has tasks at all
 	// Today is today's activity in the user's family, newest first;
 	// TodayMore is set when there was more than it shows.
 	Today     []activityRow
 	TodayMore bool
-}
-
-// filterOptions are the choices of the Tasks page's filter lists.
-type filterOptions struct{ Statuses, Repeats, Whos, Sorts []tasks.Option }
-
-// param is one form field.
-type param struct{ Name, Value string }
-
-// frameLink is one of the upcoming list's timeframe buttons.
-type frameLink struct {
-	Label, URL string
-	On         bool
-}
-
-// readFilter reads the Tasks page's search, filters and sort order from
-// the address (the timeframe, when it has none, from the last one chosen:
-// see timeframe); anything unknown is the default.
-func readFilter(w http.ResponseWriter, r *http.Request) tasks.Filter {
-	q := r.URL.Query()
-	f := tasks.Filter{Q: strings.TrimSpace(q.Get("q")), All: q.Get("all") == "1",
-		Frame: timeframe(w, r), Status: tasks.OptionKey(tasks.Statuses, q.Get("status")),
-		Repeat: tasks.OptionKey(tasks.Repeats, q.Get("repeat")), Who: tasks.OptionKey(tasks.Whos, q.Get("who")),
-		Sort: tasks.OptionKey(tasks.Sorts, q.Get("sort"))}
-	if book, err := strconv.ParseInt(q.Get("book"), 10, 64); err == nil && (book > 0 || book == tasks.NoBook) {
-		f.Book = book
-	}
-	return f
-}
-
-// filterValues writes f (all but All) as address values.
-func filterValues(f tasks.Filter) url.Values {
-	v := url.Values{}
-	for _, kv := range [][2]string{{"q", f.Q}, {"when", f.Frame}, {"status", f.Status}, {"repeat", f.Repeat}, {"who", f.Who}, {"sort", f.Sort}} {
-		if kv[1] != "" {
-			v.Set(kv[0], kv[1])
-		}
-	}
-	if f.Book != 0 {
-		v.Set("book", strconv.FormatInt(f.Book, 10))
-	}
-	return v
-}
-
-// homeLink is the Tasks page's address for v.
-func homeLink(v url.Values) string {
-	if len(v) == 0 {
-		return "/"
-	}
-	return "/?" + v.Encode()
 }
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
@@ -109,33 +45,7 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		s.serverError(w, err)
 		return
 	}
-	f := readFilter(w, r)
-	d := homeData{F: f, Any: len(list) > 0, InFamily: u.FamilyID != nil, MinChars: config.TaskSearchAllMinChars,
-		HidePaused: hidePaused(w, r), Opts: filterOptions{tasks.Statuses, tasks.Repeats, tasks.Whos, tasks.Sorts}}
-	if d.HidePaused && f.Status != "paused" { // asking for paused ones shows them
-		kept := list[:0:0]
-		for _, t := range list {
-			if t.State.Paused {
-				d.PausedHidden++
-			} else {
-				kept = append(kept, t)
-			}
-		}
-		list = kept
-	}
-	values := filterValues(f)
-	for name, vs := range values {
-		d.Params = append(d.Params, param{name, vs[0]})
-	}
-	sort.Slice(d.Params, func(i, j int) bool { return d.Params[i].Name < d.Params[j].Name })
-	for _, fr := range tasks.Timeframes {
-		v := filterValues(f)
-		v.Set("when", fr.Key)
-		if fr.Key == "" {
-			v.Set("when", frameAll) // remembered too
-		}
-		d.Frames = append(d.Frames, frameLink{Label: fr.Label, URL: homeLink(v), On: fr.Key == f.Frame})
-	}
+	d := homeData{Any: len(list) > 0}
 	now := time.Now()
 	today, more, err := s.cfg.Tasks.Activity(u, tasks.ActivityQuery{Today: true, Limit: config.ActivityTodayShown})
 	if err != nil {
@@ -148,52 +58,31 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	d.Today, d.TodayMore = activityRows(today, undoEntries), more
-	ids := make([]int64, len(list))
-	for i, t := range list {
-		ids[i] = t.ID
-	}
-	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, ids); err != nil {
+	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, taskIDs(list)); err != nil {
 		s.serverError(w, err)
 		return
-	}
-	if d.Books, err = s.cfg.Store.Books(u, "", false, config.BookSearchResults); err != nil {
-		s.serverError(w, err)
-		return
-	}
-	shown, total := tasks.Search(u, list, f, d.InBooks, now)
-	d.Shown, d.Total = len(shown), total
-	if d.Shown < d.Total && tasks.CanSearchAll(f.Q) {
-		v := filterValues(f)
-		v.Set("all", "1")
-		d.AllURL = homeLink(v)
 	}
 	doneToday, err := s.cfg.Tasks.DoneToday(u)
 	if err != nil {
 		s.serverError(w, err)
 		return
 	}
-	// Tasks done today are struck through under today's activities
-	// whatever the timeframe, and listed under Upcoming too when their next
-	// time falls in it.
+	// Tasks done today are struck through under today's activities, and
+	// listed under Upcoming too for their next time. Paused and finished
+	// ones are on the Task Admin page.
 	var done []int64
-	anyTime := f
-	anyTime.Frame = ""
-	everyFrame, _ := tasks.Search(u, list, anyTime, d.InBooks, now)
-	for _, t := range everyFrame {
-		if st := tasks.Status(t, now); doneToday[t.ID] && st != "due" && st != "overdue" {
+	sorted, _ := tasks.Search(u, list, tasks.Filter{}, d.InBooks, now)
+	for _, t := range sorted {
+		st := tasks.Status(t, now)
+		if doneToday[t.ID] && st != "due" && st != "overdue" {
 			d.DoneToday = append(d.DoneToday, t)
 			done = append(done, t.ID)
 		}
-	}
-	for _, t := range shown {
-		st := tasks.Status(t, now)
-		switch {
-		case st == "due" || st == "overdue":
+		switch st {
+		case "due", "overdue":
 			d.Due = append(d.Due, t)
-		case st == "upcoming":
+		case "upcoming":
 			d.Upcoming = append(d.Upcoming, t)
-		default:
-			d.Inactive = append(d.Inactive, t)
 		}
 	}
 	undo, err := s.cfg.Tasks.Undoable(u, done)
@@ -208,51 +97,127 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 	s.render(w, r, status, "home", page{Title: "Tasks", Err: errMsg, Data: d})
 }
 
-// hidePausedCookie remembers the Tasks page's "Hide paused tasks" box in
-// this browser.
-const hidePausedCookie = "tw_hide_paused"
-
-// hidePaused reports whether the Tasks page hides paused tasks: as the
-// box's form says (?paused=hide or show, remembered for next time), else
-// as last remembered.
-func hidePaused(w http.ResponseWriter, r *http.Request) bool {
-	if v := r.URL.Query()["paused"]; len(v) > 0 && r.Method == http.MethodGet {
-		hide := v[len(v)-1] == "hide" // the box's value comes after the hidden "show"
-		c := &http.Cookie{Name: hidePausedCookie, Value: "1", Path: "/", MaxAge: 400 * 24 * 3600, SameSite: http.SameSiteLaxMode}
-		if !hide {
-			c.MaxAge = -1
-		}
-		http.SetCookie(w, c)
-		return hide
+func taskIDs(list []store.Task) []int64 {
+	ids := make([]int64, len(list))
+	for i, t := range list {
+		ids[i] = t.ID
 	}
-	c, err := r.Cookie(hidePausedCookie)
-	return err == nil && c.Value == "1"
+	return ids
 }
 
-// timeframeCookie remembers the Tasks page's timeframe for upcoming tasks
-// in the browser, as hidePausedCookie does its box.
-const timeframeCookie = "tw_when"
+// ---- searching tasks (the Task Admin page) ----
 
-// frameAll is the address's "when" value for every upcoming task: unlike no
-// value, it replaces the remembered timeframe.
-const frameAll = "all"
+// taskSearchData is the Task Admin page's Tasks section: the user's
+// tasks, searched and filtered, by default those in no task list.
+type taskSearchData struct {
+	// Books are the user's task lists, to drag tasks onto and filter by;
+	// InBooks the lists that hold each task.
+	Books   []store.Book
+	InBooks map[int64][]store.BookLink
+	List    []store.Task // the matches shown
+	F       tasks.Filter // the search, filters and sort order
+	Query   string       // F as an address query, for coming back after an action
+	Opts    filterOptions
+	// BookAny is the task list filter's value for "any task list".
+	BookAny  string
+	InFamily bool // the Who filter matters
+	Any      bool // the user has tasks at all, before searching
+	// A search shows a few matches at first: Shown of Total.
+	Shown, Total int
+	AllURL       string // shows every match; "" when the search is too short
+	MinChars     int    // how long a search must be to show every match
+}
 
-// timeframe returns the Tasks page's timeframe: the address's "when"
-// (which it remembers, on a GET), or else the one last chosen.
-func timeframe(w http.ResponseWriter, r *http.Request) string {
-	if v, ok := r.URL.Query()["when"]; ok && r.Method == http.MethodGet {
-		frame := tasks.OptionKey(tasks.Timeframes, v[0]) // "all" and unknown keys: ""
-		c := &http.Cookie{Name: timeframeCookie, Value: frame, Path: "/", MaxAge: 400 * 24 * 3600, SameSite: http.SameSiteLaxMode}
-		if frame == "" {
-			c.MaxAge = -1
+// param is one form field.
+type param struct{ Name, Value string }
+
+// frameLink is a link that is one of a set of choices (the Activity
+// page's filters).
+type frameLink struct {
+	Label, URL string
+	On         bool
+}
+
+// filterOptions are the choices of the task search's filter lists.
+type filterOptions struct{ Statuses, Repeats, Whos, Sorts []tasks.Option }
+
+// bookAny is the address's "book" value for tasks in any task list (or
+// none): unlike no value, which means tasks in none.
+const bookAny = "any"
+
+// readFilter reads the task search, filters and sort order from the
+// address; anything unknown is the default. With no task list chosen it
+// lists the tasks in none.
+func readFilter(r *http.Request) tasks.Filter {
+	q := r.URL.Query()
+	f := tasks.Filter{Q: strings.TrimSpace(q.Get("q")), All: q.Get("all") == "1",
+		Status: tasks.OptionKey(tasks.Statuses, q.Get("status")), Repeat: tasks.OptionKey(tasks.Repeats, q.Get("repeat")),
+		Who: tasks.OptionKey(tasks.Whos, q.Get("who")), Sort: tasks.OptionKey(tasks.Sorts, q.Get("sort")), Book: tasks.NoBook}
+	switch b := q.Get("book"); {
+	case b == bookAny:
+		f.Book = 0
+	default:
+		if book, err := strconv.ParseInt(b, 10, 64); err == nil && book > 0 {
+			f.Book = book
 		}
-		http.SetCookie(w, c)
-		return frame
 	}
-	if c, err := r.Cookie(timeframeCookie); err == nil {
-		return tasks.OptionKey(tasks.Timeframes, c.Value)
+	return f
+}
+
+// filterValues writes f (all but All) as address values.
+func filterValues(f tasks.Filter) url.Values {
+	v := url.Values{}
+	for _, kv := range [][2]string{{"q", f.Q}, {"status", f.Status}, {"repeat", f.Repeat}, {"who", f.Who}, {"sort", f.Sort}} {
+		if kv[1] != "" {
+			v.Set(kv[0], kv[1])
+		}
 	}
-	return ""
+	switch {
+	case f.Book == 0:
+		v.Set("book", bookAny)
+	case f.Book > 0:
+		v.Set("book", strconv.FormatInt(f.Book, 10))
+	}
+	return v
+}
+
+// adminLink is the Task Admin page's address for v.
+func adminLink(v url.Values) string {
+	if len(v) == 0 {
+		return "/books"
+	}
+	return "/books?" + v.Encode()
+}
+
+// taskSearch fills in the Task Admin page's Tasks section for u from the
+// address.
+func (s *Server) taskSearch(r *http.Request, u store.User) (taskSearchData, error) {
+	list, err := s.cfg.Store.VisibleTasks(u)
+	if err != nil {
+		return taskSearchData{}, err
+	}
+	f := readFilter(r)
+	d := taskSearchData{F: f, Any: len(list) > 0, InFamily: u.FamilyID != nil, MinChars: config.TaskSearchAllMinChars,
+		Opts: filterOptions{tasks.Statuses, tasks.Repeats, tasks.Whos, tasks.Sorts}, BookAny: bookAny}
+	v := filterValues(f)
+	if lq := strings.TrimSpace(r.URL.Query().Get("lq")); lq != "" {
+		v.Set("lq", lq)
+	}
+	d.Query = v.Encode()
+	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, taskIDs(list)); err != nil {
+		return d, err
+	}
+	if d.Books, err = s.cfg.Store.Books(u, "", false, config.BookSearchResults); err != nil {
+		return d, err
+	}
+	shown, total := tasks.Search(u, list, f, d.InBooks, time.Now())
+	d.List, d.Shown, d.Total = shown, len(shown), total
+	if d.Shown < d.Total && tasks.CanSearchAll(f.Q) {
+		v := filterValues(f)
+		v.Set("all", "1")
+		d.AllURL = adminLink(v)
+	}
+	return d, nil
 }
 
 // ---- one task ----
@@ -532,6 +497,10 @@ func back(r *http.Request, id int64) string {
 		return "/"
 	case "activity":
 		return "/activity"
+	case "admin": // the Task Admin page, with its search as it was
+		v, _ := url.ParseQuery(r.PostFormValue("query"))
+		v.Del("msg")
+		return adminLink(v)
 	}
 	return fmt.Sprintf("/tasks/%d", id)
 }
@@ -610,7 +579,13 @@ func (s *Server) pauseTask(w http.ResponseWriter, r *http.Request) {
 	if paused {
 		msg = "paused"
 	}
-	s.act(w, r, msg, func(u store.User, id int64) error { return s.cfg.Tasks.SetPaused(u, id, paused) })
+	p := readPause(r)
+	s.act(w, r, msg, func(u store.User, id int64) error { return s.cfg.Tasks.SetPaused(u, id, paused, p) })
+}
+
+// readPause reads how long a pause lasts from the pause menu's fields.
+func readPause(r *http.Request) tasks.PauseFor {
+	return tasks.PauseFor{For: r.PostFormValue("for"), Until: r.PostFormValue("until")}
 }
 
 func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
@@ -626,5 +601,9 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	redirect(w, r, "/", "deleted")
+	to := "/"
+	if r.PostFormValue("back") == "admin" {
+		to = back(r, t.ID)
+	}
+	redirect(w, r, to, "deleted")
 }

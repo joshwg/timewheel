@@ -212,13 +212,16 @@ type FamilyJSON struct {
 // TaskJSON is a task as the app sees it. Times are RFC 3339; Input is
 // what the edit form starts from.
 type TaskJSON struct {
-	ID            int64      `json:"id"`
-	Title         string     `json:"title"`
-	Notes         string     `json:"notes"`
-	Schedule      string     `json:"schedule"`
-	Status        string     `json:"status"`
-	DueAt         *time.Time `json:"due_at"`
-	NotifiedAt    *time.Time `json:"notified_at"`
+	ID         int64      `json:"id"`
+	Title      string     `json:"title"`
+	Notes      string     `json:"notes"`
+	Schedule   string     `json:"schedule"`
+	Status     string     `json:"status"`
+	DueAt      *time.Time `json:"due_at"`
+	NotifiedAt *time.Time `json:"notified_at"`
+	// PausedUntil is when a paused task resumes on its own (null: when
+	// someone resumes it, or not paused).
+	PausedUntil   *time.Time `json:"paused_until"`
 	RemindersSent int        `json:"reminders_sent"`
 	Timezone      string     `json:"timezone"`
 	Shared        bool       `json:"shared"`
@@ -259,7 +262,7 @@ func taskJSON(u store.User, t store.Task, now time.Time, links []store.BookLink)
 	}
 	_, postpone := tasks.PostponeTo(t, now)
 	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(u.Clock24), Status: tasks.Status(t, now),
-		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
+		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, PausedUntil: t.State.PausedUntil, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
 		Shared: t.FamilyID != nil, FamilyName: t.FamilyName, AssigneeID: t.AssigneeID, AssigneeName: t.AssigneeName,
 		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), CanPostpone: postpone, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Books: books, Input: tasks.InputFor(t)}
 }
@@ -583,14 +586,17 @@ func (a *API) finish(w http.ResponseWriter, r *http.Request, fn func(store.User,
 }
 
 func (a *API) pauseTask(w http.ResponseWriter, r *http.Request) {
+	// for and until (tasks.PauseFor) say how long a pause lasts; without
+	// them, until it's resumed.
 	var in struct {
 		Paused bool `json:"paused"`
+		tasks.PauseFor
 	}
 	if !read(w, r, &in) {
 		return
 	}
 	u := from(r).User
-	if err := a.Tasks.SetPaused(u, pathID(r), in.Paused); err != nil {
+	if err := a.Tasks.SetPaused(u, pathID(r), in.Paused, in.PauseFor); err != nil {
 		a.taskError(w, err)
 		return
 	}

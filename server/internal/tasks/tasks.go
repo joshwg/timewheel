@@ -343,8 +343,12 @@ func (s *Service) Update(u store.User, id int64, in Input) error {
 		}
 	}
 	now := s.now()
+	wasPaused := t.State
 	if t.State, err = firstState(t, in.Paused, now); err != nil {
 		return err
+	}
+	if in.Paused && wasPaused.Paused { // still paused: the pause keeps its end
+		t.State.PausedUntil = wasPaused.PausedUntil
 	}
 	if err := s.Store.UpdateTask(t, u.ID, now); err != nil {
 		return err
@@ -667,50 +671,161 @@ func (s *Service) UndoableEntries(u store.User, list []store.Activity) (map[int6
 	return out, nil
 }
 
-// SetPaused pauses a task (no notifications) or resumes it from the next
-// occurrence after now.
-func (s *Service) SetPaused(u store.User, id int64, paused bool) error {
-	t, changed, err := s.setPaused(u, id, paused)
-	if err == nil && changed {
-		verb := "resumed"
-		if paused {
-			verb = "paused"
+// PauseFor says how long a pause lasts: For is "week", "month" or "year"
+// (from today), "date" (until Until, a YYYY-MM-DD date), or "" or
+// "forever" (until someone resumes it). A timed pause ends at the start of its last day, in
+// the task's time zone.
+type PauseFor struct {
+	For   string `json:"for"`
+	Until string `json:"until"`
+}
+
+// PauseChoices are the lengths a pause may have, in menu order.
+var PauseChoices = []Option{
+	{"week", "for a week"}, {"month", "for a month"}, {"year", "for a year"},
+	{"forever", "until I resume it"}, {"date", "until a date…"},
+}
+
+// End returns when a pause starting now ends for a task in zone tz: nil
+// for one until resumed.
+func (p PauseFor) End(tz string, now time.Time) (*time.Time, error) {
+	loc := loadLocation(tz)
+	today := now.In(loc)
+	y, m, d := today.Date()
+	addMonths := func(n int) (int, time.Month, int) {
+		// The same day n months on, or that month's last day (Jan 31 + 1
+		// month is Feb 28).
+		first := time.Date(y, m+time.Month(n), 1, 0, 0, 0, 0, time.UTC)
+		last := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		return first.Year(), first.Month(), min(d, last)
+	}
+	var end time.Time
+	switch p.For {
+	case "", "forever":
+		return nil, nil
+	case "week":
+		end = time.Date(y, m, d+7, 0, 0, 0, 0, loc)
+	case "month":
+		ey, em, ed := addMonths(1)
+		end = time.Date(ey, em, ed, 0, 0, 0, 0, loc)
+	case "year":
+		ey, em, ed := addMonths(12)
+		end = time.Date(ey, em, ed, 0, 0, 0, 0, loc)
+	case "date":
+		day, err := schedule.ParseDate(p.Until)
+		if err != nil {
+			return nil, invalid("choose the date the pause ends")
 		}
-		s.TellOwner(u, t.OwnerID, t.FamilyID, verb+" the task "+quote(t.Title), fmt.Sprintf("/tasks/%d", t.ID))
+		end = time.Date(day.Year, day.Month, day.Day, 0, 0, 0, 0, loc)
+		if !end.After(today) {
+			return nil, invalid("the pause must end after today")
+		}
+		if end.After(time.Date(y, m, d+config.PauseMaxDays, 0, 0, 0, 0, loc)) {
+			return nil, invalid("a pause can end at most %d years ahead; for longer, pause it until you resume it",
+				config.PauseMaxDays/366)
+		}
+	default:
+		return nil, invalid("unknown pause length %q", p.For)
+	}
+	return &end, nil
+}
+
+// FormatDay writes the day t falls on in zone tz: "Mon Jan 18", with the
+// year when it isn't this year.
+func FormatDay(t time.Time, tz string) string {
+	loc := loadLocation(tz)
+	lt := t.In(loc)
+	if lt.Year() != time.Now().In(loc).Year() {
+		return lt.Format("Mon Jan 2 2006")
+	}
+	return lt.Format("Mon Jan 2")
+}
+
+// pauseWords says how a task was paused: "paused" or "paused until Mon
+// Jan 18".
+func pauseWords(t store.Task) string {
+	if t.State.PausedUntil == nil {
+		return "paused"
+	}
+	return "paused until " + FormatDay(*t.State.PausedUntil, t.Timezone)
+}
+
+// SetPaused resumes a task from the next occurrence after now (paused
+// false), or pauses it (no notifications) for the length p says. Pausing
+// a paused task again sets its new end.
+func (s *Service) SetPaused(u store.User, id int64, paused bool, p PauseFor) error {
+	t, changed, err := s.setPaused(u, id, paused, p)
+	if err == nil && changed {
+		what := "resumed the task " + quote(t.Title)
+		if paused {
+			what = strings.Replace(pauseWords(t), "paused", "paused the task "+quote(t.Title), 1)
+		}
+		s.TellOwner(u, t.OwnerID, t.FamilyID, what, fmt.Sprintf("/tasks/%d", t.ID))
 	}
 	return err
 }
 
 // setPaused does SetPaused without telling the owner, and returns the
-// task and whether it changed.
-func (s *Service) setPaused(u store.User, id int64, paused bool) (store.Task, bool, error) {
+// task as it now is and whether it changed.
+func (s *Service) setPaused(u store.User, id int64, paused bool, p PauseFor) (store.Task, bool, error) {
 	for range 3 {
 		t, err := s.Get(u, id)
 		if err != nil {
 			return t, false, err
 		}
-		if t.State.Paused == paused {
+		now := s.now()
+		var until *time.Time
+		if paused {
+			if until, err = p.End(t.Timezone, now); err != nil {
+				return t, false, err
+			}
+		}
+		if t.State.Paused == paused && (!paused || sameDay(t.State.PausedUntil, until)) {
 			return t, false, nil
 		}
-		now := s.now()
 		next := t.State
-		next.Paused = paused
+		next.Paused, next.PausedUntil = paused, until
 		kind := store.EventPaused
 		if !paused {
 			kind = store.EventResumed
-			if next, err = firstState(t, false, now); err != nil {
-				if t.Rule.Repeat != schedule.Once {
-					return t, false, err
-				}
-				next = store.TaskState{} // a passed one-time task stays finished
+			if next, err = resumedState(t, now); err != nil {
+				return t, false, err
 			}
 		}
-		err = s.Store.SetTaskState(id, t.State, next, now, store.Event{UserID: &u.ID, Kind: kind, At: now})
+		t2 := t
+		t2.State = next
+		note := ""
+		if paused && until != nil {
+			note = "until " + FormatDay(*until, t.Timezone)
+		}
+		err = s.Store.SetTaskState(id, t.State, next, now, store.Event{UserID: &u.ID, Kind: kind, Note: note, At: now})
 		if !errors.Is(err, store.ErrConflict) {
-			return t, err == nil, err
+			return t2, err == nil, err
 		}
 	}
 	return store.Task{}, false, store.ErrConflict
+}
+
+// sameDay reports whether two pause ends are the same (both nil: until
+// resumed).
+func sameDay(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
+}
+
+// resumedState is t's state when it resumes at now: from its next
+// occurrence, or finished for a one-time task whose time passed.
+func resumedState(t store.Task, now time.Time) (store.TaskState, error) {
+	next, err := firstState(t, false, now)
+	if err != nil {
+		if t.Rule.Repeat != schedule.Once {
+			return next, err
+		}
+		next = store.TaskState{} // a passed one-time task stays finished
+	}
+	return next, nil
 }
 
 // ---- the reminder loop ----
@@ -730,9 +845,22 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// Tick does one pass of the reminder loop.
+// Tick does one pass of the reminder loop: resumes the tasks whose pause
+// is over, then moves the active ones along.
 func (s *Service) Tick(ctx context.Context) {
 	now := s.now()
+	ended, err := s.Store.PauseEnded(now)
+	if err != nil {
+		s.Log.Printf("reminders: %v", err)
+	}
+	for _, t := range ended {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.endPause(ctx, t, now); err != nil && !errors.Is(err, store.ErrConflict) {
+			s.Log.Printf("reminders: task %d: %v", t.ID, err)
+		}
+	}
 	list, err := s.Store.ActiveTasks(now)
 	if err != nil {
 		s.Log.Printf("reminders: %v", err)
@@ -827,6 +955,39 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	}
 	note := s.announce(ctx, t, *st.DueAt, kind == store.EventReminded, st.RemindersSent)
 	return s.Store.NoteEvent(t.ID, kind, now, note)
+}
+
+// endPause resumes t, whose pause is over, and tells the people it's for.
+func (s *Service) endPause(ctx context.Context, t store.Task, now time.Time) error {
+	next, err := resumedState(t, now)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.SetTaskState(t.ID, t.State, next, now,
+		store.Event{Kind: store.EventResumed, Note: "its pause ended", At: now}); err != nil {
+		return err
+	}
+	users, err := s.Recipients(t)
+	if err != nil {
+		s.Log.Printf("reminders: task %d recipients: %v", t.ID, err)
+		return nil
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	s.Notify.SendEach(ctx, users, func(u store.User) notify.Message {
+		m := notify.Message{Title: "Resumed: " + t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		if next.DueAt != nil {
+			m.Body = "Its pause is over. Next: " + FormatWhen(*next.DueAt, t.Timezone, u.Clock24) + "."
+		} else {
+			m.Body = "Its pause is over, but its date passed while it was paused, so it's finished."
+		}
+		if t.AssigneeName != "" && t.FamilyID != nil {
+			m.Body += " Assigned to " + t.AssigneeName + "."
+		}
+		return m
+	})
+	return nil
 }
 
 // announceMissed tells t's recipients that the occurrence due at due went

@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$b := .Data.Book}}{{$d := .Data}}
-<p class="crumbs"><a href="/books">← Task lists</a></p>
+<p class="crumbs"><a href="/books">← Task Admin</a></p>
 <div class="page-head">
   <h1>{{$b.Name}}{{if $d.CanEdit}} <a class="edit-link" href="#details" data-edit-details title="Edit the list's name and details" aria-label="Edit the list's name and details">{{template "editIcon"}}</a>{{end}} {{if $b.Public}}<span class="badge">Public</span>{{end}}</h1>
   <div class="row">
@@ -20,7 +20,7 @@
     {{if and $d.CanEdit $d.Recipes}}
     <div class="row">
       {{if $d.Off}}<form method="post" action="/books/{{$b.ID}}/on"><input type="hidden" name="on" value="1"><button>Turn on all</button></form>{{end}}
-      {{if $d.On}}<form method="post" action="/books/{{$b.ID}}/on"><input type="hidden" name="on" value="0"><button class="ghost">Pause all</button></form>{{end}}
+      {{if or $d.On $d.Paused}}{{template "pauseMenu" (pauseMenu (printf "/books/%d/on" $b.ID) "on" "0" "" "Pause all" $.User.Timezone)}}{{end}}
     </div>
     {{end}}
   </div>
@@ -48,11 +48,12 @@
         {{with .R.Notes}}<span class="meta recipe-notes">{{.}}</span>{{end}}
       </span>
       {{if $d.CanEdit}}
-      <span class="when">{{if eq .State "on"}}On{{else if eq .State "paused"}}Paused{{else if eq .State "finished"}}Finished{{else}}No task{{end}}</span>
+      <span class="when">{{if eq .State "on"}}On{{else if eq .State "paused"}}Paused{{if .R.TaskPausedUntil}} until {{untilDay .R.TaskPausedUntil .R.TaskTimezone}}{{end}}{{else if eq .State "finished"}}Finished{{else}}No task{{end}}</span>
       <span class="task-actions">
-        {{if eq .State "on"}}
-        <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="0"><button class="ghost">Pause</button></form>
-        {{else if ne .State "finished"}}
+        {{if or (eq .State "on") (eq .State "paused")}}
+        {{template "pauseMenu" (pauseMenu (printf "/books/%d/recipes/%d/on" $b.ID .R.ID) "on" "0" "" "Pause" $.User.Timezone)}}
+        {{end}}
+        {{if and (ne .State "on") (ne .State "finished")}}
         <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/on"><input type="hidden" name="on" value="1"><button title="{{if eq .State "none"}}Make a task from this one{{else}}Resume its task{{end}}">Turn on</button></form>
         {{end}}
         <form method="post" action="/books/{{$b.ID}}/recipes/{{.R.ID}}/delete" data-confirm="Take “{{.R.Title}}” out of {{$b.Name}}? Its task stays.">

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -33,12 +34,19 @@ type recipeLink struct {
 	TaskID int64
 }
 
+// booksData is the Task Admin page: the user's tasks (searched; by
+// default those in no task list) and task lists, to add, change and
+// delete.
 type booksData struct {
-	Q      string
-	Mine   []bookItem
-	Public []bookItem
-	Free   []store.Task    // the viewer's tasks in no task list they can see
-	New    tasks.BookInput // the new-book form, refilled after an error
+	Tasks taskSearchData
+	Q     string // the task list search (the address's "lq")
+	// ListClear clears the task list search, and ListFields keep the task
+	// search when searching lists.
+	ListClear  string
+	ListFields []param
+	Mine       []bookItem
+	Public     []bookItem
+	New        tasks.BookInput // the new-book form, refilled after an error
 }
 
 func (s *Server) withRecipes(u store.User, list []store.Book) ([]bookItem, error) {
@@ -73,39 +81,21 @@ func (s *Server) renderBooks(w http.ResponseWriter, r *http.Request, status int,
 		s.serverError(w, err)
 		return
 	}
-	if d.Free, err = s.freeTasks(currentUser(r)); err != nil {
+	if d.Tasks, err = s.taskSearch(r, currentUser(r)); err != nil {
 		s.serverError(w, err)
 		return
 	}
-	s.render(w, r, status, "books", page{Title: "Task lists", Err: errMsg, Data: d})
-}
-
-// freeTasks returns u's visible tasks that are in none of the task lists u
-// can see: the same set as the Tasks page's "In no task list" filter.
-func (s *Server) freeTasks(u store.User) ([]store.Task, error) {
-	all, err := s.cfg.Store.VisibleTasks(u)
-	if err != nil {
-		return nil, err
+	keep, _ := url.ParseQuery(d.Tasks.Query)
+	keep.Del("lq")
+	d.ListClear = adminLink(keep)
+	for _, name := range sortedKeys(keep) {
+		d.ListFields = append(d.ListFields, param{name, keep.Get(name)})
 	}
-	ids := make([]int64, len(all))
-	for i, t := range all {
-		ids[i] = t.ID
-	}
-	in, err := s.cfg.Tasks.BooksOf(u, ids)
-	if err != nil {
-		return nil, err
-	}
-	var free []store.Task
-	for _, t := range all {
-		if len(in[t.ID]) == 0 {
-			free = append(free, t)
-		}
-	}
-	return free, nil
+	s.render(w, r, status, "books", page{Title: "Task Admin", Err: errMsg, Data: d})
 }
 
 func (s *Server) booksPage(w http.ResponseWriter, r *http.Request) {
-	s.renderBooks(w, r, http.StatusOK, booksData{Q: strings.TrimSpace(r.URL.Query().Get("q"))}, "")
+	s.renderBooks(w, r, http.StatusOK, booksData{Q: strings.TrimSpace(r.URL.Query().Get("lq"))}, "")
 }
 
 func readBookInput(r *http.Request) tasks.BookInput {
@@ -193,6 +183,7 @@ type bookData struct {
 	CanImport bool
 	On        int          // recipes whose task is on
 	Off       int          // recipes paused or without a task
+	Paused    int          // recipes whose task is paused (Pause all can set a new end)
 	Tasks     []store.Task // the user's tasks not in the book yet, to add
 	Edit      tasks.BookInput
 	Unsaved   bool // Edit holds a failed save's input
@@ -238,6 +229,9 @@ func (s *Server) renderBook(w http.ResponseWriter, r *http.Request, status int, 
 				d.On++
 			} else if row.State != "finished" {
 				d.Off++
+			}
+			if row.State == "paused" {
+				d.Paused++
 			}
 		}
 		d.Recipes = append(d.Recipes, row)
@@ -445,14 +439,14 @@ func onMsg(on bool) string {
 func (s *Server) recipeOn(w http.ResponseWriter, r *http.Request) {
 	on := r.PostFormValue("on") == "1"
 	s.bookAct(w, r, onMsg(on), nil, func(u store.User, b store.Book) error {
-		return s.cfg.Tasks.SetRecipeOn(u, b.ID, recipeID(r), on)
+		return s.cfg.Tasks.SetRecipeOn(u, b.ID, recipeID(r), on, readPause(r))
 	})
 }
 
 func (s *Server) bookOn(w http.ResponseWriter, r *http.Request) {
 	on := r.PostFormValue("on") == "1"
 	s.bookAct(w, r, onMsg(on), nil, func(u store.User, b store.Book) error {
-		_, err := s.cfg.Tasks.SetBookOn(u, b.ID, on)
+		_, err := s.cfg.Tasks.SetBookOn(u, b.ID, on, readPause(r))
 		return err
 	})
 }
@@ -505,4 +499,14 @@ func (s *Server) exportBook(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="`+bookFileName(b.Name)+`"`)
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(append(body, '\n'))
+}
+
+// sortedKeys returns v's names in order.
+func sortedKeys(v url.Values) []string {
+	keys := make([]string, 0, len(v))
+	for k := range v {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

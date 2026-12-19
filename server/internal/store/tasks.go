@@ -54,6 +54,9 @@ type TaskState struct {
 	// HoldUntil, set by an Undo, keeps the current occurrence from being
 	// marked missed before then (the end of that day).
 	HoldUntil *time.Time
+	// PausedUntil is when a paused task resumes on its own; nil while it
+	// is paused until someone resumes it (or isn't paused).
+	PausedUntil *time.Time
 }
 
 // Pending reports whether the current occurrence has been announced and is
@@ -71,13 +74,13 @@ func sameTime(a, b *time.Time) bool {
 func (st TaskState) Equal(o TaskState) bool {
 	return st.Paused == o.Paused && st.RemindersSent == o.RemindersSent &&
 		sameTime(st.DueAt, o.DueAt) && sameTime(st.NotifiedAt, o.NotifiedAt) && sameTime(st.LastNotifiedAt, o.LastNotifiedAt) &&
-		sameTime(st.HoldUntil, o.HoldUntil)
+		sameTime(st.HoldUntil, o.HoldUntil) && sameTime(st.PausedUntil, o.PausedUntil)
 }
 
 const taskCols = `t.id, t.owner_id, t.family_id, t.assignee_id, t.title, t.notes,
 	t.repeat, t.every, t.weekdays, t.month_day, t.month, t.time_of_day, t.start_date, t.timezone,
 	t.reminder_max, t.reminder_interval_hours, t.paused, t.due_at, t.notified_at, t.reminders_sent, t.last_notified_at,
-	t.hold_until, t.created_at, t.updated_at,
+	t.hold_until, t.paused_until, t.created_at, t.updated_at,
 	COALESCE(NULLIF(o.display_name, ''), o.username), COALESCE(NULLIF(a.display_name, ''), a.username, ''), COALESCE(f.name, '')`
 
 const taskFrom = ` FROM tasks t JOIN users o ON o.id = t.owner_id
@@ -85,13 +88,13 @@ const taskFrom = ` FROM tasks t JOIN users o ON o.id = t.owner_id
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
-	var family, assignee, due, notified, last, hold sql.NullInt64
+	var family, assignee, due, notified, last, hold, pausedUntil sql.NullInt64
 	var repeat, start string
 	var month, created, updated int64
 	err := row.Scan(&t.ID, &t.OwnerID, &family, &assignee, &t.Title, &t.Notes,
 		&repeat, &t.Rule.Every, &t.Rule.Weekdays, &t.Rule.MonthDay, &month, &t.Rule.TimeOfDay, &start, &t.Timezone,
 		&t.ReminderMax, &t.ReminderIntervalHours, &t.State.Paused, &due, &notified, &t.State.RemindersSent, &last,
-		&hold, &created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
+		&hold, &pausedUntil, &created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
 	if err != nil {
 		return Task{}, notFound(err)
 	}
@@ -101,7 +104,7 @@ func scanTask(row scanner) (Task, error) {
 		return Task{}, err
 	}
 	t.State.DueAt, t.State.NotifiedAt, t.State.LastNotifiedAt = fromNull(due), fromNull(notified), fromNull(last)
-	t.State.HoldUntil = fromNull(hold)
+	t.State.HoldUntil, t.State.PausedUntil = fromNull(hold), fromNull(pausedUntil)
 	t.CreatedAt, t.UpdatedAt = fromMS(created), fromMS(updated)
 	return t, nil
 }
@@ -140,6 +143,12 @@ func (s *Store) VisibleTasks(u User) ([]Task, error) {
 func (s *Store) ActiveTasks(now time.Time) ([]Task, error) {
 	return s.queryTasks("SELECT "+taskCols+taskFrom+`WHERE t.paused = 0 AND t.due_at IS NOT NULL
 		AND (t.notified_at IS NOT NULL OR t.due_at <= ?) ORDER BY t.due_at`, ms(now))
+}
+
+// PauseEnded returns the paused tasks whose pause ends by now.
+func (s *Store) PauseEnded(now time.Time) ([]Task, error) {
+	return s.queryTasks("SELECT "+taskCols+taskFrom+`WHERE t.paused = 1 AND t.paused_until IS NOT NULL
+		AND t.paused_until <= ? ORDER BY t.paused_until`, ms(now))
 }
 
 // Event is one line of a task's history.
@@ -220,11 +229,11 @@ func (s *Store) UpdateTask(t Task, by int64, now time.Time) error {
 		err := affected(tx.Exec(`UPDATE tasks SET family_id = ?, assignee_id = ?, title = ?, notes = ?, repeat = ?, every = ?,
 			weekdays = ?, month_day = ?, month = ?, time_of_day = ?, start_date = ?, timezone = ?, reminder_max = ?,
 			reminder_interval_hours = ?, paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
-			hold_until = ?, updated_at = ? WHERE id = ?`,
+			hold_until = ?, paused_until = ?, updated_at = ? WHERE id = ?`,
 			idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
 			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
 			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), msPtr(t.State.NotifiedAt),
-			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), msPtr(t.State.HoldUntil), ms(now), t.ID))
+			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), msPtr(t.State.HoldUntil), msPtr(t.State.PausedUntil), ms(now), t.ID))
 		if err != nil {
 			return err
 		}
@@ -259,8 +268,8 @@ func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events
 // writeState saves a task's state inside a transaction.
 func writeState(tx *sql.Tx, id int64, st TaskState, now time.Time) error {
 	_, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
-		hold_until = ?, updated_at = ? WHERE id = ?`, st.Paused, msPtr(st.DueAt), msPtr(st.NotifiedAt), st.RemindersSent,
-		msPtr(st.LastNotifiedAt), msPtr(st.HoldUntil), ms(now), id)
+		hold_until = ?, paused_until = ?, updated_at = ? WHERE id = ?`, st.Paused, msPtr(st.DueAt), msPtr(st.NotifiedAt),
+		st.RemindersSent, msPtr(st.LastNotifiedAt), msPtr(st.HoldUntil), msPtr(st.PausedUntil), ms(now), id)
 	return err
 }
 

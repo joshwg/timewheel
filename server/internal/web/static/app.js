@@ -18,8 +18,11 @@
 //  - the edit link by a task list's name jumps to its details
 //  - a form's buttons stay off until its fields are valid, with a note
 //    saying which field isn't (not the login form: see gateForms)
+//  - a pause menu sends the length picked at once ("until a date…" asks
+//    for the date first)
 (function () {
   "use strict";
+  document.documentElement.classList.add("js"); // style.css hides what scripts replace
 
   // fold is text as it's compared, case ignored: trimmed, composed, and
   // upper- then lower-cased, which folds "ß" to "ss" as the server does
@@ -97,6 +100,26 @@
   // or the form), so custom checks and cut values are in place.
   document.addEventListener("input", function (e) { checkForm(e.target.form); });
   document.addEventListener("change", function (e) { checkForm(e.target.form); });
+
+  // ---- pause menus ----
+  // Picking a length sends the form; "until a date…" shows the date box
+  // and button instead (form.dated), and the date is then required.
+  // Delegated, so menus a live refresh brings in work too.
+  document.addEventListener("change", function (e) {
+    const pick = e.target.closest && e.target.closest("[data-pause-for]");
+    if (!pick) return;
+    const form = pick.form;
+    const until = form.querySelector("[data-pause-until]");
+    const dated = pick.value === "date";
+    form.classList.toggle("dated", dated);
+    if (until) until.required = dated;
+    checkForm(form);
+    if (dated) {
+      if (until) until.focus();
+      return;
+    }
+    if (form.requestSubmit) form.requestSubmit(); else form.submit();
+  });
 
   // ---- tick lists ----
   // initPicks sets up the data-pick forms in root (again after a live
@@ -383,18 +406,25 @@
   // A form with data-live-search searches a moment after typing stops, or
   // at once when one of its lists (filters, sort order) changes: it
   // fetches the page the form would load and swaps in that page's
-  // [data-live-results] part, keeping the address bar in step. Anything
-  // unexpected (signed out, an error) falls back to loading the page.
+  // [data-live-results] part of the same name (a page can have two
+  // searches), keeping the address bar in step: the form's fields replace
+  // theirs in the address, and others there stay. Anything unexpected
+  // (signed out, an error) falls back to loading the page.
   document.querySelectorAll("form[data-live-search]").forEach(function (search) {
     const input = search.querySelector("input[type=search]");
-    const results = document.querySelector("[data-live-results]");
+    const name = search.dataset.liveSearch;
+    const pick = name ? '[data-live-results="' + name + '"]' : "[data-live-results]";
+    const results = document.querySelector(pick);
     const clear = search.querySelector("[data-clear]");
     if (!input || !results || !window.fetch || !window.DOMParser) return;
     let timer = null;
     let seq = 0;
-    // query is the form as an address query, leaving out empty fields.
+    // query is the address's query with the form's fields in place of
+    // theirs, leaving out empty ones (and a message shown after an action).
+    const own = Array.prototype.map.call(search.elements, function (el) { return el.name; }).filter(Boolean);
     const query = function () {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams(window.location.search);
+      own.concat(["msg", "all"]).forEach(function (k) { params.delete(k); });
       new FormData(search).forEach(function (v, k) {
         if (String(v).trim() !== "") params.append(k, String(v).trim());
       });
@@ -414,7 +444,7 @@
         })
         .then(function (html) {
           if (mine !== seq) return; // a newer search has started
-          const fresh = new DOMParser().parseFromString(html, "text/html").querySelector("[data-live-results]");
+          const fresh = new DOMParser().parseFromString(html, "text/html").querySelector(pick);
           if (!fresh) {
             window.location.href = url;
             return;
@@ -625,30 +655,6 @@
       if (box) window.setTimeout(function () { box.focus({ preventScroll: true }); }, 0);
     });
   });
-
-  // ---- hide paused tasks ----
-  // The box applies at once: it remembers the choice (the cookie the
-  // server reads) and refreshes the list, or loads the page without live
-  // updates.
-  const hideForm = document.querySelector("form[data-hide-paused]");
-  if (hideForm) {
-    hideForm.addEventListener("change", function (e) {
-      if (e.target.type !== "checkbox") return;
-      const secure = window.location.protocol === "https:" ? "; Secure" : "";
-      document.cookie = "tw_hide_paused=" + (e.target.checked ? "1; max-age=34560000" : "; max-age=0") +
-        "; path=/; SameSite=Lax" + secure;
-      e.target.defaultChecked = e.target.checked; // not an unsaved edit
-      // A ?paused= in the address (from submitting without scripts) would
-      // overrule the cookie.
-      const url = new URL(window.location.href);
-      if (url.searchParams.has("paused")) {
-        url.searchParams.delete("paused");
-        window.history.replaceState(null, "", url.pathname + url.search);
-      }
-      if (liveRefresh) liveRefresh();
-      else hideForm.submit();
-    });
-  }
 
   // ---- dragging tasks onto recipe books ----
   // The Tasks page's book strip shows only where the main pointer isn't a

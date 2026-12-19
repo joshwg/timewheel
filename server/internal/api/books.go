@@ -39,6 +39,9 @@ type RecipeJSON struct {
 	Schedule string `json:"schedule"`
 	State    string `json:"state"`
 	TaskID   *int64 `json:"task_id"`
+	// PausedUntil: when its paused task resumes on its own (state
+	// "paused"; null: when someone resumes it).
+	PausedUntil *time.Time `json:"paused_until,omitempty"`
 }
 
 func (a *API) bookJSON(u store.User, b store.Book) (BookJSON, error) {
@@ -55,6 +58,9 @@ func (a *API) bookJSON(u store.User, b store.Book) (BookJSON, error) {
 			j.State = tasks.RecipeState(u, r)
 			if j.State != "none" {
 				j.TaskID = r.TaskID
+			}
+			if j.State == "paused" {
+				j.PausedUntil = r.TaskPausedUntil
 			}
 		}
 		out.Recipes = append(out.Recipes, j)
@@ -217,13 +223,14 @@ func (a *API) removeRecipe(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) recipeOn(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		On bool `json:"on"`
+		On             bool `json:"on"`
+		tasks.PauseFor      // how long turning it off pauses it
 	}
 	if !read(w, r, &in) {
 		return
 	}
 	u := from(r).User
-	if err := a.Tasks.SetRecipeOn(u, pathID(r), recipeID(r), in.On); err != nil {
+	if err := a.Tasks.SetRecipeOn(u, pathID(r), recipeID(r), in.On, in.PauseFor); err != nil {
 		a.bookError(w, err)
 		return
 	}
@@ -232,13 +239,14 @@ func (a *API) recipeOn(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) bookOn(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		On bool `json:"on"`
+		On             bool `json:"on"`
+		tasks.PauseFor      // how long turning them off pauses them
 	}
 	if !read(w, r, &in) {
 		return
 	}
 	u := from(r).User
-	if _, err := a.Tasks.SetBookOn(u, pathID(r), in.On); err != nil {
+	if _, err := a.Tasks.SetBookOn(u, pathID(r), in.On, in.PauseFor); err != nil {
 		a.bookError(w, err)
 		return
 	}

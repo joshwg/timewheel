@@ -1,33 +1,19 @@
 // TaskListScreen is the home screen: today's activities (what is due,
 // with Done, Tomorrow and Skip buttons, then what was done today, struck
-// through), what is coming up, and paused or finished tasks,
-// with a search and (under "Filter and sort") the website's filters and
-// sort orders.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, RefreshControl, SectionList, StyleSheet, Text, TextInput, View } from 'react-native';
+// through), what is coming up (with a Pause menu), and what happened
+// today, as the website's Tasks page. Searching, filters, and paused and
+// finished tasks are on the Task Admin screen (TaskAdminScreen).
+import React, { useCallback, useEffect, useState } from 'react';
+import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 
-import type { Activity, Api, Task } from '../api';
+import type { Activity, Api, PauseFor, Task } from '../api';
 import { REFRESH_EVERY_MS, TODAY_SHOWN } from '../config';
-import {
-  canSearchAll,
-  type Filter,
-  narrowed as isNarrowed,
-  NO_BOOK,
-  NO_FILTER,
-  type Option,
-  REPEATS,
-  SEARCH_ALL_MIN_CHARS,
-  search,
-  SORTS,
-  STATUSES,
-  TIMEFRAMES,
-  WHOS,
-} from '../filters';
+import { NO_FILTER, search } from '../filters';
 import { relative, when } from '../format';
+import { PauseMenu } from '../PauseMenu';
 import { dismissTask } from '../notifications';
-import { loadTimeframe, saveTimeframe } from '../storage';
 import { useTheme } from '../theme';
-import { BookIcon, Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
+import { BookIcon, Button, ErrorText, Header, Hint, statusColor } from '../ui';
 import { ActivityList } from '../ActivityList';
 
 type Props = {
@@ -39,13 +25,11 @@ type Props = {
   onOpen: (id: number) => void;
   onNew: () => void;
   onSettings: () => void;
-  onBooks: () => void;
+  onAdmin: () => void; // the Task Admin screen
   onActivity: () => void;
   onOpenBook: (id: number) => void;
   onError: (err: unknown) => void;
-  me: number; // the signed-in user's id, for the "Who" filter
-  username: string; // whose timeframe to remember ('' while unknown)
-  inFamily: boolean; // the "Who" filter matters
+  me: number; // the signed-in user's id
 };
 
 export function TaskListScreen({
@@ -55,13 +39,11 @@ export function TaskListScreen({
   onOpen,
   onNew,
   onSettings,
-  onBooks,
+  onAdmin,
   onActivity,
   onOpenBook,
   onError,
   me,
-  username,
-  inFamily,
 }: Props) {
   const t = useTheme();
   const [list, setList] = useState<Task[] | null>(null);
@@ -69,38 +51,7 @@ export function TaskListScreen({
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [busyWhat, setBusyWhat] = useState('');
-  const [typed, setTyped] = useState(''); // the search box, as typed
-  // The search (once typing pauses), filters and sort order.
-  const [filter, setFilter] = useState<Filter>(NO_FILTER);
-  const [filtering, setFiltering] = useState(false); // the filter panel is open
-  const change = (part: Partial<Filter>) => setFilter((f) => ({ ...f, ...part }));
-  const { q, frame } = filter;
-
-  // The timeframe sticks: the last one chosen comes back, per person.
-  const frameLoaded = useRef(false);
-  useEffect(() => {
-    if (!username) return;
-    let live = true;
-    loadTimeframe(username).then((saved) => {
-      if (!live) return;
-      const known = TIMEFRAMES.find((f) => f.key === saved);
-      if (known) setFilter((f) => ({ ...f, frame: known.key }));
-      frameLoaded.current = true;
-    });
-    return () => {
-      live = false;
-    };
-  }, [username]);
-  useEffect(() => {
-    if (username && frameLoaded.current) saveTimeframe(username, frame).catch(() => {});
-  }, [username, frame]);
   const [today, setToday] = useState<{ entries: Activity[]; more: boolean } | null>(null);
-
-  // Search a moment after typing stops; a new search starts with a few matches.
-  useEffect(() => {
-    const timer = setTimeout(() => change({ q: typed, all: false }), 300);
-    return () => clearTimeout(timer);
-  }, [typed]);
 
   const load = useCallback(async () => {
     try {
@@ -151,47 +102,34 @@ export function TaskListScreen({
     }
   };
 
-  const { shown, total } = search(list ?? [], filter, me);
-  // The books tasks are in, to filter by.
-  const books = new Map<number, string>();
-  for (const x of list ?? []) for (const b of x.books ?? []) books.set(b.id, b.name);
-  const bookOptions: { key: number; label: string }[] = [
-    { key: 0, label: 'Any task list' },
-    ...[...books].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => ({ key: id, label: name })),
-    { key: NO_BOOK, label: 'In no task list' },
-  ];
-  const narrowedBy = isNarrowed(filter);
+  // pause pauses an upcoming task from its row, for as long as p says.
+  const pause = async (task: Task, p: PauseFor) => {
+    setBusyId(task.id);
+    setBusyWhat('pause');
+    try {
+      await api.setPaused(task.id, true, p);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+      onError(err);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  // Everything, soonest first; paused and finished tasks are on the Task
+  // Admin screen.
+  const { shown } = search(list ?? [], { ...NO_FILTER, all: true }, me);
   const isDue = (x: Task) => x.status === 'due' || x.status === 'overdue';
   // Done today and not due again yet: shown struck through under today's
-  // activities, and still listed under Upcoming (or Finished) at its next time.
+  // activities, and still listed under Upcoming at its next time.
   const isDoneToday = (x: Task) => !!x.done_today && !isDue(x);
-  // Struck through whatever the timeframe; under Upcoming only when the
-  // next time falls in it.
-  const doneToday = search(list ?? [], { ...filter, frame: '' }, me).shown.filter(isDoneToday);
-  const due = [...shown.filter(isDue), ...doneToday];
+  const due = [...shown.filter(isDue), ...shown.filter(isDoneToday)];
   const upcoming = shown.filter((x) => x.status === 'upcoming');
-  const inactive = shown.filter((x) => x.status === 'paused' || x.status === 'finished');
-  const searching = q.trim() !== '' || narrowedBy;
-  const narrowed = searching || frame !== '';
-  // Upcoming stays (with its timeframe chips) while the list is narrowed,
-  // so a timeframe with nothing in it can be changed back.
   const sections = [
     { key: 'due', title: 'Today Activities', data: due, tone: t.due },
     { key: 'upcoming', title: 'Upcoming', data: upcoming, tone: t.fg },
-    { key: 'inactive', title: 'Paused and finished', data: inactive, tone: t.muted },
-  ].filter((s) => s.data.length > 0 || (s.key === 'upcoming' && narrowed && (filter.status === '' || filter.status === 'upcoming')));
-
-  // chips is one filter's row of choices.
-  const chips = <K extends string | number>(label: string, opts: { key: K; label: string }[], value: K, set: (k: K) => void) => (
-    <View style={{ marginBottom: 4 }}>
-      <Text style={{ color: t.muted, fontSize: 13, marginBottom: 4 }}>{label}</Text>
-      <View style={styles.frames}>
-        {opts.map((o) => (
-          <Chip key={String(o.key)} label={o.label} on={value === o.key} onPress={() => set(o.key)} />
-        ))}
-      </View>
-    </View>
-  );
+  ].filter((s) => s.data.length > 0 || (s.key === 'upcoming' && list !== null && list.length > 0));
 
   return (
     <View style={{ flex: 1 }}>
@@ -199,8 +137,8 @@ export function TaskListScreen({
         title="Tasks"
         right={
           <View style={styles.headerLinks}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Task lists" onPress={onBooks} hitSlop={12}>
-              <Text style={{ color: t.accent, fontSize: 16 }}>Task lists</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Task Admin" onPress={onAdmin} hitSlop={12}>
+              <Text style={{ color: t.accent, fontSize: 16 }}>Task Admin</Text>
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Settings" onPress={onSettings} hitSlop={12}>
               <Text style={{ color: t.accent, fontSize: 16 }}>Settings</Text>
@@ -217,56 +155,6 @@ export function TaskListScreen({
           <>
             {banner ? <Text style={[styles.banner, { backgroundColor: t.accentTint, color: t.accent }]}>{banner}</Text> : null}
             <ErrorText>{error}</ErrorText>
-            {list && list.length > 0 ? (
-              <TextInput
-                value={typed}
-                onChangeText={setTyped}
-                placeholder="Task name contains…"
-                placeholderTextColor={t.muted}
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-                returnKeyType="search"
-                accessibilityLabel="Search tasks by name or notes"
-                style={[styles.search, { color: t.fg, backgroundColor: t.card, borderColor: t.line }]}
-              />
-            ) : null}
-            {list && list.length > 0 ? (
-              <View style={styles.filterHead}>
-                <Pressable accessibilityRole="button" onPress={() => setFiltering(!filtering)} hitSlop={8}>
-                  <Text style={{ color: t.accent }}>
-                    {filtering ? 'Hide filters ▴' : `Filter and sort${narrowedBy ? ' (on)' : ''} ▾`}
-                  </Text>
-                </Pressable>
-                {narrowedBy ? (
-                  <Pressable accessibilityRole="button" onPress={() => setFilter({ ...NO_FILTER, q: filter.q, frame })} hitSlop={8}>
-                    <Text style={{ color: t.accent }}>Clear filters</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-            {filtering ? (
-              <View style={[styles.panel, { borderColor: t.line, backgroundColor: t.card }]}>
-                {chips('Status', STATUSES, filter.status, (status) => change({ status }))}
-                {chips('Schedule', REPEATS, filter.repeat, (repeat) => change({ repeat }))}
-                {inFamily ? chips('Whose', WHOS, filter.who, (who) => change({ who })) : null}
-                {books.size > 0 || filter.book !== 0 ? chips('Task list', bookOptions, filter.book, (book) => change({ book })) : null}
-                {chips('Sort by', SORTS as Option<string>[], filter.sort, (sort) => change({ sort: sort as Filter['sort'] }))}
-              </View>
-            ) : null}
-            {searching ? (
-              <View style={styles.count}>
-                <Hint style={{ marginTop: 0, flexShrink: 1 }}>
-                  {total === 0
-                    ? `No task matches${q.trim() ? ` “${q.trim()}”` : ''}${narrowedBy ? ' with these filters' : ''}.`
-                    : shown.length < total
-                      ? `Showing ${shown.length} of ${total} matches.${canSearchAll(q) ? '' : ` Type at least ${SEARCH_ALL_MIN_CHARS} characters to see them all.`}`
-                      : `${total} match${total === 1 ? '' : 'es'}.`}
-                </Hint>
-                {shown.length < total && canSearchAll(q) ? (
-                  <Button small kind="ghost" title={`Show all ${total}`} onPress={() => change({ all: true })} />
-                ) : null}
-              </View>
-            ) : null}
           </>
         }
         ListEmptyComponent={
@@ -282,21 +170,8 @@ export function TaskListScreen({
         renderSectionHeader={({ section }) => (
           <>
             <Text style={[styles.section, { color: section.tone }]}>{section.title}</Text>
-            {section.key === 'upcoming' ? (
-              <View style={styles.frames}>
-                {TIMEFRAMES.map((f) => (
-                  <Chip key={f.key} label={f.label} on={frame === f.key} onPress={() => change({ frame: f.key })} />
-                ))}
-              </View>
-            ) : null}
             {section.key === 'upcoming' && section.data.length === 0 ? (
-              <Hint style={{ marginTop: 0, marginBottom: 8 }}>
-                {shown.length < total
-                  ? 'More matches than shown; see above.'
-                  : searching
-                    ? 'No upcoming task matches.'
-                    : 'Nothing coming up in this timeframe.'}
-              </Hint>
+              <Hint style={{ marginTop: 0, marginBottom: 8 }}>Nothing coming up. Paused and finished tasks are under Task Admin.</Hint>
             ) : null}
           </>
         )}
@@ -361,7 +236,7 @@ export function TaskListScreen({
                   backgroundColor: item.status === 'due' || item.status === 'overdue' ? t.dueTint : t.card,
                   borderColor: t.line,
                   borderLeftColor: statusColor(t, item.status),
-                  opacity: pressed ? 0.7 : item.status === 'paused' || item.status === 'finished' ? 0.75 : 1,
+                  opacity: pressed ? 0.7 : 1,
                 },
               ]}
             >
@@ -388,14 +263,10 @@ export function TaskListScreen({
                     marginTop: 2,
                   }}
                 >
-                  {item.status === 'paused'
-                    ? 'Paused'
-                    : item.status === 'finished'
-                      ? 'Finished'
-                      : `${relative(item.due_at)} · ${when(item.due_at, item.timezone)}`}
+                  {`${relative(item.due_at)} · ${when(item.due_at, item.timezone)}`}
                 </Text>
               </View>
-              {item.due_at && item.status !== 'paused' && item.status !== 'finished' ? (
+              {item.due_at ? (
                 <View style={styles.actions}>
                   <Button
                     small
@@ -405,7 +276,14 @@ export function TaskListScreen({
                     disabled={busyId === item.id && busyWhat !== 'done'}
                     onPress={() => act(item, 'done')}
                   />
-                  {item.status === 'upcoming' ? null : (
+                  {item.status === 'upcoming' ? (
+                    <PauseMenu
+                      small
+                      busy={busyId === item.id && busyWhat === 'pause'}
+                      disabled={busyId === item.id && busyWhat !== 'pause'}
+                      onPause={(p) => pause(item, p)}
+                    />
+                  ) : (
                     <>
                       {item.can_postpone ? (
                         <Button
@@ -449,11 +327,6 @@ const styles = StyleSheet.create({
   list: { padding: 14, paddingBottom: 100 },
   headerLinks: { flexDirection: 'row', gap: 18 },
   todayHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  search: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 9, fontSize: 16, marginBottom: 4 },
-  filterHead: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 6, marginBottom: 4 },
-  panel: { borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 6 },
-  frames: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4 },
-  count: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 4 },
   banner: { padding: 10, borderRadius: 8, marginBottom: 10, overflow: 'hidden' },
   section: { fontSize: 15, fontWeight: '700', marginTop: 10, marginBottom: 8 },
   actions: { gap: 6 },

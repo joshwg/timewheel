@@ -61,19 +61,29 @@ comes round.
 
 ## The Tasks page
 
-Due tasks come first, then upcoming ones, then paused and finished ones.
-Search by name or notes and pick a timeframe for the upcoming ones. **Hide
-paused tasks** leaves paused tasks out and says how many it hid. The browser
-(or, in the app, the phone) remembers the timeframe and the hide-paused
-choice until you change them.
+The Tasks page is for today: **Today Activities** (what's due, and what's
+been done today, struck through with an **Undo**), **Upcoming** (everything
+coming up, soonest first, with a **Pause…** menu on each), and **Things I
+Did Today**. Paused and finished tasks aren't on it.
 
-To find a particular task, narrow the list by status (due now, upcoming,
-paused, finished), schedule (once, daily, weekly...), task list (or in
-none), and, in a family, whose it is (created by me, private, shared,
-assigned to me). **Sort by** orders each part by next due (the default),
-name (numbers in order: "Plant bed 2" before "Plant bed 10"), newest, or
-recently changed. The filters live in the page's address, so a filtered list
-can be bookmarked. In the app they're under **Filter and sort**.
+## The Task Admin page
+
+**Task Admin** is where you look after your tasks and task lists: create,
+open, edit, pause or resume, and delete them.
+
+Its **Tasks** section starts with the tasks that aren't in any task list.
+Pick another task list (or **Any task list**) to see others. Search by name
+or notes, and narrow the list by status (due now, upcoming, paused,
+finished), schedule (once, daily, weekly...), and, in a family, whose it is
+(created by me, private, shared, assigned to me). **Sort by** orders it by
+next due (the default), name (numbers in order: "Plant bed 2" before
+"Plant bed 10"), newest, or recently changed. The search lives in the page's
+address, so it can be bookmarked, and an action on a task comes back to it.
+On a computer, drag a task onto a task list to add it. In the app the
+filters are under **Filter and sort**.
+
+Below it are your task lists and the public ones, with their own search, and
+forms to create or import one.
 
 No two tasks you can see share a title, so you can tell them apart. Titles,
 notes, and task list names and descriptions keep the case you type, but every

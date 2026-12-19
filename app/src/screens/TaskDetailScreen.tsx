@@ -4,8 +4,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import type { Api, Book, TaskDetail } from '../api';
-import { relative, when } from '../format';
+import type { Api, Book, PauseFor, TaskDetail } from '../api';
+import { pausedText, relative, when } from '../format';
+import { PauseMenu } from '../PauseMenu';
 import { dismissTask } from '../notifications';
 import { addToBookAsking } from '../bookAdd';
 import { useTheme } from '../theme';
@@ -126,7 +127,9 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
         ) : (
           <>
             <Card>
-              <Text style={[styles.status, { color: statusColor(t, task.status) }]}>{task.status.toUpperCase()}</Text>
+              <Text style={[styles.status, { color: statusColor(t, task.status) }]}>
+                {task.status === 'paused' ? pausedText(task.paused_until, task.timezone).toUpperCase() : task.status.toUpperCase()}
+              </Text>
               <Fact label="Schedule" value={`${task.schedule} (${task.timezone})`} />
               <Fact
                 label={task.status === 'due' ? 'Due since' : 'Next due'}
@@ -186,9 +189,12 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
 
             <View style={styles.row}>
               {task.status === 'paused' ? (
-                <Button kind="ghost" title="Resume" busy={busy === 'pause'} onPress={() => act('pause', () => api.setPaused(id, false))} />
+                <>
+                  <Button kind="ghost" title="Resume" busy={busy === 'pause'} onPress={() => act('pause', () => api.setPaused(id, false))} />
+                  <PauseMenu title="Change pause" busy={busy === 'repause'} onPause={(p: PauseFor) => act('repause', () => api.setPaused(id, true, p))} />
+                </>
               ) : task.due_at ? (
-                <Button kind="ghost" title="Pause" busy={busy === 'pause'} onPress={() => act('pause', () => api.setPaused(id, true))} />
+                <PauseMenu busy={busy === 'pause'} onPause={(p: PauseFor) => act('pause', () => api.setPaused(id, true, p))} />
               ) : null}
               {task.can_delete ? <Button kind="danger" title="Delete" busy={busy === 'delete'} onPress={confirmDelete} /> : null}
             </View>

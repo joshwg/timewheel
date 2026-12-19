@@ -234,7 +234,11 @@ const baseline = `CREATE TABLE families (
 // migrations[i] takes a database from version baseVersion+i to
 // baseVersion+i+1 (its user_version). Never edit one that has shipped:
 // add a new one.
-var migrations = []string{}
+var migrations = []string{
+	// 7: a pause can end on its own: paused_until is when (nil: paused
+	// until someone resumes it).
+	`ALTER TABLE tasks ADD COLUMN paused_until INTEGER;`,
+}
 
 // Open opens (creating if missing) the database at path and brings its
 // schema up to date.

@@ -61,6 +61,9 @@ export type Task = {
   status: TaskStatus;
   due_at: string | null;
   notified_at: string | null;
+  // When a paused task resumes on its own (null: when someone resumes it;
+  // absent from older servers).
+  paused_until?: string | null;
   reminders_sent: number;
   timezone: string;
   shared: boolean;
@@ -105,7 +108,13 @@ export type Recipe = {
   schedule: string;
   state: RecipeState;
   task_id: number | null;
+  // When its paused task resumes on its own (state "paused" only).
+  paused_until?: string;
 };
+
+// How long a pause lasts (tasks.PauseFor): for a week, a month or a year
+// from today, until a date (YYYY-MM-DD), or until someone resumes it.
+export type PauseFor = { for: 'week' | 'month' | 'year' | 'forever' } | { for: 'date'; until: string };
 
 export type Book = {
   id: number;
@@ -276,7 +285,10 @@ export class Api {
   undo = (id: number) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/undo`);
   // postpone puts the current occurrence off until tomorrow, same time.
   postpone = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/postpone`, { note });
-  setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
+  // setPaused resumes a task, or pauses it for as long as pause says
+  // (until resumed when left out); pausing a paused one sets its new end.
+  setPaused = (id: number, paused: boolean, pause?: PauseFor) =>
+    this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused, ...pause });
 
   // q searches names, details and who did it (ignored by older servers).
   activity = (opts: { type?: ActivityType; before?: number; today?: boolean; q?: string } = {}) => {
@@ -301,9 +313,12 @@ export class Api {
     (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes`, { task_ids: taskIds, renumber })).book;
   removeRecipe = async (id: number, recipeId: number) =>
     (await this.call<{ book: Book }>('DELETE', `/api/v1/books/${id}/recipes/${recipeId}`)).book;
-  setRecipeOn = async (id: number, recipeId: number, on: boolean) =>
-    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes/${recipeId}/on`, { on })).book;
-  setBookOn = async (id: number, on: boolean) => (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/on`, { on })).book;
+  // setRecipeOn and setBookOn turn tasks on, or off for as long as pause
+  // says.
+  setRecipeOn = async (id: number, recipeId: number, on: boolean, pause?: PauseFor) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/recipes/${recipeId}/on`, { on, ...pause })).book;
+  setBookOn = async (id: number, on: boolean, pause?: PauseFor) =>
+    (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/on`, { on, ...pause })).book;
   importBook = async (id: number) => (await this.call<{ book: Book }>('POST', `/api/v1/books/${id}/import`)).book;
   exportBook = (id: number) => this.call<unknown>('GET', `/api/v1/books/${id}/export`);
 }

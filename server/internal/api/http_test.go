@@ -732,27 +732,25 @@ func TestFamilyOfTwo(t *testing.T) {
 		strings.Contains(b, "Water diary") || strings.Contains(b, "<strong>Ann</strong> signed in") {
 		t.Fatalf("bob's today:\n%s", b)
 	}
-	// Search: "water" finds both of Ann's for her, only the shared one for Bob.
-	if b := home(ann, "/?q=WATER"); !strings.Contains(b, "Water the plants") || !strings.Contains(b, "Water diary") || strings.Contains(b, "Mow lawn") {
+	// Search (on the Task Admin page): "water" finds both of Ann's for her,
+	// only the shared one for Bob.
+	admin := func(c *http.Client, path string) string {
+		t.Helper()
+		b, _, _ := strings.Cut(page(c, path), `class="lists-head"`) // not the task lists
+		return b
+	}
+	if b := admin(ann, "/books?book=any&q=WATER"); !strings.Contains(b, "Water the plants") || !strings.Contains(b, "Water diary") || strings.Contains(b, "Mow lawn") {
 		t.Fatalf("ann searching water:\n%s", b)
 	}
-	if b := home(bob, "/?q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
+	if b := admin(bob, "/books?book=any&q=water"); !strings.Contains(b, "Water the plants") || strings.Contains(b, "Water diary") {
 		t.Fatalf("bob searching water:\n%s", b)
 	}
-	if b := home(bob, "/?q=zzz"); !strings.Contains(b, "No upcoming task matches") {
+	if b := admin(bob, "/books?book=any&q=zzz"); !strings.Contains(b, "No task matches “zzz”") {
 		t.Fatalf("search with no match:\n%s", b)
 	}
-	// Timeframes: the plants are tomorrow.
-	if b := home(bob, "/?when=today"); strings.Contains(b, "Water the plants") {
-		t.Fatalf("today lists tomorrow's task:\n%s", b)
-	}
-	for _, when := range []string{"tomorrow", "week", ""} {
-		if b := home(bob, "/?when="+when); !strings.Contains(b, "Water the plants") {
-			t.Fatalf("when=%s misses tomorrow's task", when)
-		}
-	}
-	if b := home(bob, "/?q=water&when=tomorrow"); !strings.Contains(b, `href="/?q=water&amp;when=week"`) {
-		t.Fatalf("timeframe buttons drop the search:\n%s", b)
+	// The Tasks page has no search: tomorrow's plants are just upcoming.
+	if b := home(bob, "/"); !strings.Contains(b, "Water the plants") || strings.Contains(b, `type="search"`) {
+		t.Fatalf("bob's Tasks page:\n%s", b)
 	}
 
 	// Bob edits and completes Ann's shared task; he can't delete it.
@@ -828,8 +826,9 @@ func TestFamilyOfTwo(t *testing.T) {
 	}
 }
 
-// TestSearchPage: the home page's search shows ten matches, and offers
-// all of them once the search is 3 characters or more.
+// TestSearchPage: the Task Admin page's task search shows ten matches,
+// and offers all of them once the search is 3 characters or more; it
+// lists the tasks in no task list unless asked for others.
 func TestSearchPage(t *testing.T) {
 	e := newEnv(t)
 	token := e.appLogin("ann")
@@ -845,44 +844,57 @@ func TestSearchPage(t *testing.T) {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(res.Body)
-		return string(b)
+		page, _, _ := strings.Cut(string(b), `class="lists-head"`) // the Tasks section
+		return page
 	}
 	count := func(page string) int { return strings.Count(page, `class="task-main"`) }
-	if p := get("/?q=pl"); count(p) != 10 || !strings.Contains(p, "Showing 10 of 12 matches") ||
+	if p := get("/books?q=pl"); count(p) != 10 || !strings.Contains(p, "Showing 10 of 12 matches") ||
 		!strings.Contains(p, "Type at least 3 characters") || strings.Contains(p, "all=1") {
 		t.Fatalf("short search: %d rows\n%s", count(p), p)
 	}
-	if p := get("/?q=pl&all=1"); count(p) != 10 {
+	if p := get("/books?q=pl&all=1"); count(p) != 10 {
 		t.Fatalf("short search asking for all: %d rows", count(p))
 	}
-	p := get("/?q=plant")
-	if count(p) != 10 || !strings.Contains(p, `href="/?all=1&amp;q=plant">Show all 12</a>`) {
+	p := get("/books?q=plant")
+	if count(p) != 10 || !strings.Contains(p, `href="/books?all=1&amp;q=plant">Show all 12</a>`) {
 		t.Fatalf("long search: %d rows\n%s", count(p), p)
 	}
-	if p := get("/?all=1&q=plant"); count(p) != 12 || !strings.Contains(p, "12 matches.") {
+	if p := get("/books?all=1&q=plant"); count(p) != 12 || !strings.Contains(p, "12 tasks in no task list.") {
 		t.Fatalf("show all: %d rows", count(p))
 	}
-	if p := get("/"); count(p) != 12 || strings.Contains(p, "search-count") {
-		t.Fatalf("no search: %d rows", count(p))
+	if p := get("/books"); count(p) != 12 || !strings.Contains(p, `<option value="" selected>In no task list</option>`) {
+		t.Fatalf("no search: %d rows\n%s", count(p), p)
 	}
-	if p := get("/?q=zzz"); !strings.Contains(p, "No task matches “zzz”.") || !strings.Contains(p, "data-live-results") {
+	if p := get("/books?q=zzz"); !strings.Contains(p, "No task matches “zzz” among tasks in no task list.") ||
+		!strings.Contains(p, `data-live-results="tasks"`) {
 		t.Fatalf("no match:\n%s", p)
 	}
-	// Filters and sort orders: kept in the timeframe links, shown in the lists.
-	p = get("/?sort=name&repeat=daily&q=plant&all=1")
+	// Filters and sort orders: shown in the lists, kept for coming back
+	// after an action.
+	p = get("/books?sort=name&repeat=daily&q=plant&all=1")
 	if count(p) != 12 || !strings.Contains(p, `<option value="name" selected>Name</option>`) ||
 		!strings.Contains(p, `<option value="daily" selected>Daily</option>`) ||
-		!strings.Contains(p, `href="/?q=plant&amp;repeat=daily&amp;sort=name&amp;when=today"`) {
+		!strings.Contains(p, `name="query" value="q=plant&amp;repeat=daily&amp;sort=name"`) {
 		t.Fatalf("filtered and sorted:\n%s", p)
 	}
 	if i, j := strings.Index(p, ">Plant bed 10<"), strings.Index(p, ">Plant bed 2<"); i < 0 || j < 0 || i < j { // numbers by value: 2 before 10
 		t.Fatalf("not sorted by name: %d, %d", i, j)
 	}
-	if p := get("/?repeat=weekly"); count(p) != 0 || !strings.Contains(p, "No task matches with these filters.") {
+	if p := get("/books?repeat=weekly"); count(p) != 0 || !strings.Contains(p, "No task matches with these filters among tasks in no task list.") {
 		t.Fatalf("no weekly tasks:\n%s", p)
 	}
-	if p := get("/?status=bogus&sort=bogus"); count(p) != 12 || strings.Contains(p, "search-count") {
+	if p := get("/books?status=bogus&sort=bogus"); count(p) != 12 {
 		t.Fatalf("unknown filters are ignored: %d rows", count(p))
+	}
+	// An action from the list comes back to the search as it was.
+	res, _ := ann.PostForm(e.srv.URL+"/tasks/1/pause", url.Values{"paused": {"1"}, "for": {"week"}, "back": {"admin"},
+		"query": {"q=plant&sort=name&msg=x"}})
+	res.Body.Close()
+	if loc := res.Header.Get("Location"); loc != "/books?q=plant&sort=name&msg=paused" {
+		t.Fatalf("came back to %s", loc)
+	}
+	if p := get("/books?book=any&status=paused"); count(p) != 1 || !strings.Contains(p, "Paused until ") {
+		t.Fatalf("paused filter:\n%s", p)
 	}
 }
 
@@ -1064,10 +1076,10 @@ func TestTasksInBooks(t *testing.T) {
 	spring := post("/books", url.Values{"name": {"Spring"}})
 	id := func(path string) string { return path[strings.LastIndex(path, "/")+1:] }
 
-	home := page("/")
+	home := page("/books") // the Task Admin page: drag tasks onto task lists
 	if !strings.Contains(home, `data-drop-books`) || !strings.Contains(home, `data-book="`+id(yard)+`" data-name="Yard"`) ||
 		!strings.Contains(home, `data-task="`+id(mow)+`"`) || strings.Contains(home, `class="in-books"`) {
-		t.Fatalf("Tasks page before any task is in a book:\n%s", home)
+		t.Fatalf("Task Admin page before any task is in a book:\n%s", home)
 	}
 
 	// From the task's page: only books it isn't in; Add disabled once in all.
@@ -1127,9 +1139,9 @@ func TestTasksInBooks(t *testing.T) {
 	}
 }
 
-// TestHidePausedTasks: the Tasks page's box hides paused tasks, and the
-// browser remembers it.
-func TestHidePausedTasks(t *testing.T) {
+// TestPausedOnlyOnTaskAdmin: the Tasks page shows what's due and coming
+// up; paused tasks are on the Task Admin page.
+func TestPausedOnlyOnTaskAdmin(t *testing.T) {
 	e := newEnv(t)
 	ann := e.browser("ann")
 	get := func(path string) string {
@@ -1141,6 +1153,7 @@ func TestHidePausedTasks(t *testing.T) {
 		b, _ := io.ReadAll(res.Body)
 		res.Body.Close()
 		page, _, _ := strings.Cut(string(b), `<section class="today"`) // not today's activity
+		page, _, _ = strings.Cut(page, `class="lists-head"`)           // not the task lists
 		return page
 	}
 	for _, title := range []string{"Sweep", "Polish silver"} {
@@ -1155,21 +1168,11 @@ func TestHidePausedTasks(t *testing.T) {
 			res.Body.Close()
 		}
 	}
-	if b := get("/"); !strings.Contains(b, "Polish silver") || strings.Contains(b, "paused task hidden") {
-		t.Fatalf("shown by default:\n%s", b)
+	if b := get("/"); !strings.Contains(b, "Sweep") || strings.Contains(b, "Polish silver") {
+		t.Fatalf("Tasks page:\n%s", b)
 	}
-	if b := get("/?paused=show&paused=hide"); strings.Contains(b, "Polish silver") || !strings.Contains(b, "1 paused task hidden.") ||
-		!strings.Contains(b, "Sweep") || !strings.Contains(b, `value="hide" checked`) {
-		t.Fatalf("hidden:\n%s", b)
-	}
-	if b := get("/"); strings.Contains(b, "Polish silver") {
-		t.Fatalf("the choice isn't remembered:\n%s", b)
-	}
-	if b := get("/?paused=show"); !strings.Contains(b, "Polish silver") {
-		t.Fatalf("shown again:\n%s", b)
-	}
-	if b := get("/"); !strings.Contains(b, "Polish silver") {
-		t.Fatalf("showing isn't remembered:\n%s", b)
+	if b := get("/books"); !strings.Contains(b, "Sweep") || !strings.Contains(b, "Polish silver") || !strings.Contains(b, ">Resume</button>") {
+		t.Fatalf("Task Admin page:\n%s", b)
 	}
 }
 
@@ -1375,50 +1378,6 @@ func TestOwnAdminStatus(t *testing.T) {
 	}
 }
 
-// TestTimeframeRemembered: the Tasks page's timeframe for upcoming tasks
-// sticks until another is chosen (All included).
-func TestTimeframeRemembered(t *testing.T) {
-	e := newEnv(t)
-	ann := e.browser("ann")
-	get := func(path string) string {
-		t.Helper()
-		res, err := ann.Get(e.srv.URL + path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		b, _ := io.ReadAll(res.Body)
-		return string(b)
-	}
-	on := func(page string) string { // the timeframe link that's on
-		i := strings.Index(page, `aria-current="true"`)
-		if i < 0 {
-			return "none"
-		}
-		rest := page[i:]
-		return strings.TrimSpace(rest[strings.Index(rest, ">")+1 : strings.Index(rest, "</a>")])
-	}
-	if got := on(get("/")); got != "All" {
-		t.Fatalf("at first: %s", got)
-	}
-	if got := on(get("/?when=week")); got != "Next 7 days" {
-		t.Fatalf("chosen: %s", got)
-	}
-	page := get("/")
-	if got := on(page); got != "Next 7 days" {
-		t.Fatalf("coming back: %s", got)
-	}
-	if !strings.Contains(page, `href="/?when=all"`) {
-		t.Fatalf("All link:\n%s", page)
-	}
-	if got := on(get("/?q=x")); got != "Next 7 days" {
-		t.Fatalf("searching keeps it: %s", got)
-	}
-	get("/?when=all")
-	if got := on(get("/")); got != "All" {
-		t.Fatalf("after choosing All: %s", got)
-	}
-}
-
 // TestListEditLink: a task list's page has an edit link by its name, to
 // its details, for those who can change it only.
 func TestListEditLink(t *testing.T) {
@@ -1440,5 +1399,68 @@ func TestListEditLink(t *testing.T) {
 		if link != want || strings.Contains(page, `id="details"`) != want {
 			t.Errorf("%s: edit link %v, want %v", who, link, want)
 		}
+	}
+}
+
+// TestPauseMenu: an upcoming task's row and its page offer the pause
+// menu; a timed pause shows its end on both and in the API; the API
+// refuses a bad length.
+func TestPauseMenu(t *testing.T) {
+	e := newEnv(t)
+	ann := e.browser("ann")
+	get := func(path string) string {
+		t.Helper()
+		res, err := ann.Get(e.srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return string(b)
+	}
+	res, err := ann.PostForm(e.srv.URL+"/tasks", url.Values{"title": {"Water ferns"}, "repeat": {"daily"},
+		"time": {"23:59"}, "timezone": {"America/Denver"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	path := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
+	id := strings.TrimPrefix(path, "/tasks/")
+	if b := get("/"); !strings.Contains(b, `action="`+path+`/pause"`) || !strings.Contains(b, `<option value="week">Pause for a week</option>`) {
+		t.Fatalf("no pause menu on the upcoming row:\n%s", b)
+	}
+	res, _ = ann.PostForm(e.srv.URL+path+"/pause", url.Values{"paused": {"1"}, "for": {"date"}, "until": {"2099-01-01"}})
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusConflict || !strings.Contains(string(b), "at most 5 years") {
+		t.Fatalf("a pause past the limit: %d\n%s", res.StatusCode, b)
+	}
+	res, _ = ann.PostForm(e.srv.URL+path+"/pause", url.Values{"paused": {"1"}, "for": {"week"}, "back": {"list"}})
+	res.Body.Close()
+	if b, _, _ := strings.Cut(get("/"), `<section class="today"`); strings.Contains(b, "Water ferns") {
+		t.Fatalf("a paused task is on the Tasks page:\n%s", b)
+	}
+	if b := get("/books"); !strings.Contains(b, "Paused until ") {
+		t.Fatalf("the Task Admin row doesn't show the end:\n%s", b)
+	}
+	if b := get(path); !strings.Contains(b, "paused until ") {
+		t.Fatalf("the page doesn't show the end:\n%s", b)
+	}
+
+	token := e.appLogin("ann")
+	var got struct {
+		Task struct {
+			Status      string     `json:"status"`
+			PausedUntil *time.Time `json:"paused_until"`
+		} `json:"task"`
+	}
+	if code := e.call("GET", "/api/v1/tasks/"+id, token, nil, &got); code != 200 || got.Task.Status != "paused" || got.Task.PausedUntil == nil {
+		t.Fatalf("API: %d %+v", code, got.Task)
+	}
+	if code := e.call("POST", "/api/v1/tasks/"+id+"/pause", token, map[string]any{"paused": true, "for": "fortnight"}, nil); code != 422 {
+		t.Fatalf("bad length: %d", code)
+	}
+	if code := e.call("POST", "/api/v1/tasks/"+id+"/pause", token, map[string]any{"paused": true}, &got); code != 200 || got.Task.PausedUntil != nil {
+		t.Fatalf("open pause: %d %+v", code, got.Task)
 	}
 }

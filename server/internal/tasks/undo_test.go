@@ -90,7 +90,7 @@ func TestUndoEndsWithTheDayOrTheNextEvent(t *testing.T) {
 	id, _ := f.svc.Create(f.ann, daily("Feed fish"))
 	f.advance(time.Hour)
 	f.svc.Skip(f.ann, id, "")
-	f.svc.SetPaused(f.ann, id, true) // something happened since
+	f.svc.SetPaused(f.ann, id, true, PauseFor{}) // something happened since
 	if err := f.svc.Undo(f.ann, id); !errors.Is(err, ErrCantUndo) {
 		t.Fatalf("undo after pause: %v", err)
 	}

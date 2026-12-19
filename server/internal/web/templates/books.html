@@ -19,25 +19,101 @@
 {{end}}
 
 {{define "content"}}
+{{$now := .Now}}{{$ts := .Data.Tasks}}{{$f := $ts.F}}
 <div class="page-head">
-  <h1>Task lists</h1>
+  <h1>Task Admin</h1>
 </div>
-<form method="get" action="/books" class="row search" role="search" data-live-search>
-  <input type="search" name="q" value="{{.Data.Q}}" placeholder="List name contains…" aria-label="Search task lists by name" autocomplete="off">
+
+<section class="admin-tasks">
+  <div class="section-head">
+    <h2>Tasks</h2>
+    <a class="button" href="/tasks/new">+ New task</a>
+  </div>
+  {{if $ts.Any}}
+  <form method="get" action="/books" class="search" role="search" data-live-search="tasks">
+    <div class="row">
+      <input type="search" name="q" value="{{$f.Q}}" placeholder="Name or notes contain…" aria-label="Search tasks by name or notes" autocomplete="off">
+      <button class="ghost">Search</button>
+      <a href="/books" data-clear{{if not (or $f.Q $f.Status $f.Repeat $f.Who $f.Sort (ne $f.Book -1))}} hidden{{end}}>Clear</a>
+    </div>
+    <div class="row wrap filters">
+      <select name="book" aria-label="Task list">
+        <option value=""{{if eq $f.Book -1}} selected{{end}}>In no task list</option>
+        <option value="{{$ts.BookAny}}"{{if eq $f.Book 0}} selected{{end}}>Any task list</option>
+        {{range $ts.Books}}<option value="{{.ID}}"{{if eq .ID $f.Book}} selected{{end}}>In {{.Name}}</option>{{end}}
+      </select>
+      <select name="status" aria-label="Status">{{range $ts.Opts.Statuses}}<option value="{{.Key}}"{{if eq .Key $f.Status}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <select name="repeat" aria-label="Schedule">{{range $ts.Opts.Repeats}}<option value="{{.Key}}"{{if eq .Key $f.Repeat}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      {{if $ts.InFamily}}<select name="who" aria-label="Whose">{{range $ts.Opts.Whos}}<option value="{{.Key}}"{{if eq .Key $f.Who}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}
+      <label class="inline sort">Sort by <select name="sort">{{range $ts.Opts.Sorts}}<option value="{{.Key}}"{{if eq .Key $f.Sort}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    </div>
+    {{with .Data.Q}}<input type="hidden" name="lq" value="{{.}}">{{end}}
+  </form>
+  {{if $ts.Books}}
+  <div class="drop-books" data-drop-books hidden>
+    <div class="drop-list" data-live="dropbooks">
+      <span class="hint">Drag a task onto a task list to add it:</span>
+      {{range $ts.Books}}<span class="drop-book" data-book="{{.ID}}" data-name="{{.Name}}">{{template "bookIcon"}} {{.Name}}</span>{{end}}
+    </div>
+    <span class="drop-status" data-drop-status aria-live="polite"></span>
+  </div>
+  {{end}}
+  {{end}}
+  <div data-live-results="tasks" data-live="tasks" aria-live="polite">
+  {{if not $ts.Any}}<p class="hint">No tasks yet. <a href="/tasks/new">Create a task</a> to get reminders.</p>
+  {{else}}
+  {{$other := or $f.Status $f.Repeat $f.Who}}
+  <p class="hint search-count">
+    {{if eq $ts.Total 0}}
+      {{if and (eq $f.Book -1) (not $f.Q) (not $other)}}Every task is in a task list. Choose “Any task list” to see them all.
+      {{else}}No task matches{{with $f.Q}} “{{.}}”{{end}}{{if $other}} with these filters{{end}}{{if eq $f.Book -1}} among tasks in no task list{{else if gt $f.Book 0}} in this task list{{end}}.{{end}}
+    {{else if lt $ts.Shown $ts.Total}}Showing {{$ts.Shown}} of {{$ts.Total}} matches.
+      {{with $ts.AllURL}}<a href="{{.}}">Show all {{$ts.Total}}</a>{{else}}Type at least {{$ts.MinChars}} characters to see them all.{{end}}
+    {{else}}{{$ts.Total}} task{{if ne $ts.Total 1}}s{{end}}{{if eq $f.Book -1}} in no task list{{else if gt $f.Book 0}} in this task list{{end}}.{{end}}
+  </p>
+  <ul class="tasks admin-list">
+  {{range $ts.List}}{{$s := status . $now}}{{$books := index $ts.InBooks .ID}}
+    <li class="task {{$s}}" data-task="{{.ID}}" data-title="{{.Title}}" data-books="{{range $i, $l := $books}}{{if $i}} {{end}}{{$l.Book.ID}}{{end}}" draggable="true">
+      <a class="task-main" href="/tasks/{{.ID}}">
+        <span class="title">{{.Title}}</span>
+        <span class="meta">{{describe .}}{{if .FamilyID}} · <span class="badge">{{if .AssigneeName}}{{.AssigneeName}}{{else}}Family{{end}}</span>{{end}}{{with $books}}
+          · <span class="in-books" title="In task list{{if gt (len .) 1}}s{{end}}: {{bookNames .}}">{{template "bookIcon"}} {{bookNames .}}</span>{{end}}</span>
+      </a>
+      <span class="when">
+        {{if eq $s "paused"}}Paused{{if .State.PausedUntil}} until {{untilDay .State.PausedUntil .Timezone}}{{end}}{{else if eq $s "finished"}}Finished{{else}}
+        <time title="{{when .State.DueAt .Timezone}}">{{relative .State.DueAt}}</time>
+        <small>{{when .State.DueAt .Timezone}}</small>{{end}}
+      </span>
+      <span class="task-actions">
+        <a class="button ghost small" href="/tasks/{{.ID}}/edit">Edit</a>
+        {{if .State.Paused}}
+        <form method="post" action="/tasks/{{.ID}}/pause"><input type="hidden" name="paused" value="0"><input type="hidden" name="back" value="admin"><input type="hidden" name="query" value="{{$ts.Query}}">
+          <button class="ghost small">Resume</button></form>
+        {{else if .State.DueAt}}
+        {{template "pauseMenu" (withQuery (pauseMenu (printf "/tasks/%d/pause" .ID) "paused" "1" "admin" "Pause" .Timezone) $ts.Query)}}
+        {{end}}
+        {{if canDelete $.User .}}
+        <form method="post" action="/tasks/{{.ID}}/delete" data-confirm="Delete “{{.Title}}” and its history? This can't be undone.">
+          <input type="hidden" name="back" value="admin"><input type="hidden" name="query" value="{{$ts.Query}}">
+          <button class="danger small">Delete</button></form>
+        {{end}}
+      </span>
+    </li>
+  {{end}}
+  </ul>
+  {{end}}
+  </div>
+</section>
+
+<h2 class="lists-head">Task lists</h2>
+<form method="get" action="/books" class="row search" role="search" data-live-search="books">
+  <input type="search" name="lq" value="{{.Data.Q}}" placeholder="List name contains…" aria-label="Search task lists by name" autocomplete="off">
   <button class="ghost">Search</button>
-  <a href="/books" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
+  <a href="{{.Data.ListClear}}" data-clear{{if not .Data.Q}} hidden{{end}}>Clear</a>
+  {{range .Data.ListFields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 </form>
 
-<div data-live-results data-live="books" aria-live="polite">
-{{with .Data.Free}}
-<details class="card free-tasks" data-key="free-tasks">
-  <summary><strong>Not in any task list</strong> <small class="hint">{{len .}} task{{if ne (len .) 1}}s{{end}}</small></summary>
-  <ul class="recipe-tree">
-    {{range .}}<li><a href="/tasks/{{.ID}}">{{.Title}}</a> <small class="hint">{{describe .}}</small></li>{{end}}
-  </ul>
-  <p><a href="/?book=-1">Show them on the Tasks page</a></p>
-</details>
-{{end}}
+<div data-live-results="books" data-live="books" aria-live="polite">
 <section>
   <h2>Your task lists</h2>
   {{if .Data.Mine}}{{template "bookTree" .Data.Mine}}

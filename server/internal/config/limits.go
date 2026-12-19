@@ -180,6 +180,10 @@ const (
 	// between follow-up reminders.
 	ReminderMinIntervalHours = 1
 	ReminderMaxIntervalHours = 168
+
+	// PauseMaxDays is the furthest ahead a pause may be set to end on a
+	// chosen date (longer than that: pause until resumed).
+	PauseMaxDays = 5 * 366
 )
 
 var (

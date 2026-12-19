@@ -156,20 +156,20 @@ func TestImportStartsPausedAndTurnsOn(t *testing.T) {
 	}
 
 	// One recipe at a time, then the whole book.
-	if err := f.svc.SetRecipeOn(f.carl, id, rs[0].ID, true); err != nil {
+	if err := f.svc.SetRecipeOn(f.carl, id, rs[0].ID, true, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	rs = f.recipes(id)
 	if RecipeState(f.carl, rs[0]) != "on" || RecipeState(f.carl, rs[1]) != "paused" {
 		t.Errorf("after one: %q %q", RecipeState(f.carl, rs[0]), RecipeState(f.carl, rs[1]))
 	}
-	if n, err := f.svc.SetBookOn(f.carl, id, true); err != nil || n != 1 {
+	if n, err := f.svc.SetBookOn(f.carl, id, true, PauseFor{}); err != nil || n != 1 {
 		t.Errorf("book on: n = %d, err = %v", n, err)
 	}
-	if n, err := f.svc.SetBookOn(f.carl, id, false); err != nil || n != 2 {
+	if n, err := f.svc.SetBookOn(f.carl, id, false, PauseFor{}); err != nil || n != 2 {
 		t.Errorf("book off: n = %d, err = %v", n, err)
 	}
-	if _, err := f.svc.SetBookOn(f.ann, id, true); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.svc.SetBookOn(f.ann, id, true, PauseFor{}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("ann turning on carl's private book: %v", err)
 	}
 
@@ -181,7 +181,7 @@ func TestImportStartsPausedAndTurnsOn(t *testing.T) {
 	if rs[0].TaskID != nil || RecipeState(f.carl, rs[0]) != "none" {
 		t.Fatalf("after deleting its task: %+v", rs[0])
 	}
-	if err := f.svc.SetRecipeOn(f.carl, id, rs[0].ID, true); err != nil {
+	if err := f.svc.SetRecipeOn(f.carl, id, rs[0].ID, true, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	if rs = f.recipes(id); RecipeState(f.carl, rs[0]) != "on" {

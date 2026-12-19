@@ -311,14 +311,14 @@ func TestPrivateTaskInvisibleToFamily(t *testing.T) {
 func TestPauseResume(t *testing.T) {
 	f := newFixture(t)
 	id, _ := f.svc.Create(f.ann, daily("Water plants"))
-	if err := f.svc.SetPaused(f.ann, id, true); err != nil {
+	if err := f.svc.SetPaused(f.ann, id, true, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	f.advance(3 * 24 * time.Hour)
 	if got := f.rec.take(); len(got) != 0 {
 		t.Fatalf("paused task sent %v", got)
 	}
-	if err := f.svc.SetPaused(f.ann, id, false); err != nil {
+	if err := f.svc.SetPaused(f.ann, id, false, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	if due := f.task(id).State.DueAt; !due.After(f.clock) {
@@ -424,7 +424,7 @@ func TestFamilyOfTwoEditing(t *testing.T) {
 	if err := f.svc.Complete(f.bob, id, "done by bob"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.svc.SetPaused(f.bob, id, true); err != nil {
+	if err := f.svc.SetPaused(f.bob, id, true, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	events, _ := f.st.Events(id, 10)
@@ -485,7 +485,7 @@ func TestFamilyOfTwoBooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, err := f.svc.SetBookOn(f.bob, pool, true); err != nil || n != 2 {
+	if n, err := f.svc.SetBookOn(f.bob, pool, true, PauseFor{}); err != nil || n != 2 {
 		t.Fatalf("bob turning on ann's book: %d, %v", n, err)
 	}
 	for _, r := range f.recipes(pool) {
@@ -706,7 +706,7 @@ func TestFiltersAndSorts(t *testing.T) {
 	filter := Input{Title: "Furnace filter", Notes: "basement", Repeat: "monthly", Time: "10:00", ReminderHrs: 24}
 	furnace := mk(f.ann, filter)
 	once := mk(f.ann, Input{Title: "Call plumber", Repeat: "once", Time: "08:30", Start: "2026-12-09"})
-	if err := f.svc.SetPaused(f.ann, furnace, true); err != nil {
+	if err := f.svc.SetPaused(f.ann, furnace, true, PauseFor{}); err != nil {
 		t.Fatal(err)
 	}
 	f.advance(time.Hour) // 09:0x: Water and Bins are due

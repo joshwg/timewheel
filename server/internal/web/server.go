@@ -449,7 +449,7 @@ var messages = map[string]string{
 	"undone":    "Undone: it's waiting to be done again.",
 	"skipped":   "Skipped this time.",
 	"postponed": "Put off until tomorrow.",
-	"paused":    "Paused: no notifications until you resume it.",
+	"paused":    "Paused: no notifications until it resumes.",
 	"resumed":   "Resumed.",
 	"deleted":   "Deleted.",
 	"password":  "Password changed. Your other sessions and phones were signed out.",
@@ -539,6 +539,13 @@ func clockFuncs(h24 bool) template.FuncMap {
 	}
 }
 
+// pauseMenu is the data of the "pauseMenu" partial.
+type pauseMenu struct {
+	Action, Field, Value, Back, Label, Min string
+	Query                                  string // the Task Admin search to come back to (back "admin")
+	Choices                                []tasks.Option
+}
+
 // timeChoice is one time of day in the task form's list.
 type timeChoice struct {
 	Value    string // "18:30"
@@ -572,6 +579,27 @@ func timeChoices(cur string, h24 bool) []timeChoice {
 
 var funcs = template.FuncMap{
 	"asset": asset,
+	// pauseMenu sets up the "pauseMenu" partial: a form posting to action
+	// with field=value (paused=1, or on=0 on a task list), back (where to
+	// go after; may be ""), and label on its button ("Pause", "Pause all");
+	// tz is the zone whose tomorrow is the earliest date to pick.
+	"pauseMenu": func(action, field, value, back, label, tz string) pauseMenu {
+		loc := time.UTC
+		if l, err := time.LoadLocation(tz); err == nil {
+			loc = l
+		}
+		return pauseMenu{Action: action, Field: field, Value: value, Back: back, Label: label,
+			Min: time.Now().In(loc).AddDate(0, 0, 1).Format("2006-01-02"), Choices: tasks.PauseChoices}
+	},
+	// withQuery gives a pause menu the Task Admin search to come back to.
+	"withQuery": func(m pauseMenu, q string) pauseMenu { m.Query = q; return m },
+	// untilDay writes the day a pause ends: "Mon Jan 18".
+	"untilDay": func(t *time.Time, tz string) string {
+		if t == nil {
+			return ""
+		}
+		return tasks.FormatDay(*t, tz)
+	},
 	// zoneGroups lays out a time-zone picker (the "zonePicker" partial).
 	"zoneGroups": zoneGroups,
 	// relative says roughly how long until or since t: "in 3 hours", "2 days ago".

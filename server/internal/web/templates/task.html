@@ -3,7 +3,7 @@
 <p class="crumbs"><a href="/">← Tasks</a></p>
 <div data-live="task">
 <div class="page-head">
-  <h1>{{$t.Title}} <span class="pill {{$s}}">{{$s}}</span></h1>
+  <h1>{{$t.Title}} <span class="pill {{$s}}">{{$s}}{{with $t.State.PausedUntil}} until {{untilDay . $t.Timezone}}{{end}}</span></h1>
   <a class="button ghost" href="/tasks/{{$t.ID}}/edit">Edit</a>
 </div>
 <div class="grid2">
@@ -33,8 +33,9 @@
   <div class="row">
     {{if $t.State.Paused}}
     <form method="post" action="/tasks/{{$t.ID}}/pause"><input type="hidden" name="paused" value="0"><button class="ghost">Resume</button></form>
+    {{template "pauseMenu" (pauseMenu (printf "/tasks/%d/pause" $t.ID) "paused" "1" "" "Pause" $t.Timezone)}}
     {{else if $t.State.DueAt}}
-    <form method="post" action="/tasks/{{$t.ID}}/pause"><input type="hidden" name="paused" value="1"><button class="ghost">Pause</button></form>
+    {{template "pauseMenu" (pauseMenu (printf "/tasks/%d/pause" $t.ID) "paused" "1" "" "Pause" $t.Timezone)}}
     {{end}}
     {{if canDelete .User $t}}
     <form method="post" action="/tasks/{{$t.ID}}/delete" data-confirm="Delete “{{$t.Title}}” and its history? This can't be undone.">

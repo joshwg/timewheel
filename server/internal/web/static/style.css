@@ -270,9 +270,8 @@ li.task.dragging { opacity: 0.5; }
 /* A book's list of tasks to tick and add. */
 .add-tasks { margin-top: 12px; }
 .add-tasks { margin-bottom: 12px; }
-.add-tasks > summary, .free-tasks > summary { cursor: pointer; }
+.add-tasks > summary { cursor: pointer; }
 .add-tasks[open] > summary { margin-bottom: 8px; }
-.free-tasks { margin-bottom: 16px; }
 .add-tasks input[type="search"] { width: 100%; margin-bottom: 8px; }
 .pick-list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 320px; overflow-y: auto; border: 1px solid var(--line);
   border-radius: 8px; }
@@ -281,8 +280,6 @@ li.task.dragging { opacity: 0.5; }
 .pick-list label { margin: 0; cursor: pointer; }
 
 /* ---- hide paused tasks ---- */
-.hide-paused { margin: -4px 0 10px; }
-.hide-paused label { margin: 0; color: var(--muted); }
 .search .filters .sort select { display: inline-block; width: auto; margin: 0; }
 
 /* ---- task titles and confirm dialogs ---- */
@@ -303,3 +300,15 @@ dialog.confirm .row { justify-content: flex-end; }
 
 /* Why a form's buttons are off (app.js: valid before sending). */
 .invalid-note { margin-left: 8px; }
+
+/* A pause menu (the pauseMenu partial): with app.js, the date box and
+   button show only for "until a date…". */
+.pause-menu { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pause-menu select { width: auto; }
+.pause-menu input[type="date"] { width: auto; }
+.js .pause-menu:not(.dated) [data-pause-until], .js .pause-menu:not(.dated) [data-pause-go] { display: none; }
+
+/* The Task Admin page: its Tasks section, then the task lists. */
+.admin-tasks { margin-bottom: 28px; }
+.admin-list .task-actions { flex-wrap: wrap; }
+.lists-head { margin-top: 8px; }

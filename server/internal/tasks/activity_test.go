@@ -89,7 +89,7 @@ func TestActivityIsPerFamilyAndPrivateStaysPrivate(t *testing.T) {
 	if has(got, "Diary") || !has(got, "Ann created the task list “Chores”") {
 		t.Errorf("bob sees %v; want the family's book but not ann's private task", got)
 	}
-	f.svc.SetBookOn(f.bob, book, true) // nothing to turn on: no entry
+	f.svc.SetBookOn(f.bob, book, true, PauseFor{}) // nothing to turn on: no entry
 	if _, _, err := f.svc.Activity(f.bob, ActivityQuery{All: true}); err != ErrAdminOnly {
 		t.Errorf("non-admin asking for every family: %v", err)
 	}

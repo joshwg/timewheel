@@ -56,3 +56,20 @@
   <span class="hint" data-zone-name></span>
 </p>
 {{end}}
+
+{{/* pauseMenu: how long to pause, from the pauseMenu template func. With
+   app.js, picking a length sends it at once ("until a date…" first shows a
+   date box); without, the button sends it. */}}
+{{define "pauseMenu"}}
+<form method="post" action="{{.Action}}" class="pause-menu" data-pause-menu>
+  <input type="hidden" name="{{.Field}}" value="{{.Value}}">
+  {{with .Back}}<input type="hidden" name="back" value="{{.}}">{{end}}
+  {{with .Query}}<input type="hidden" name="query" value="{{.}}">{{end}}
+  <select name="for" aria-label="{{.Label}}: how long" required data-pause-for>
+    <option value="" selected disabled>{{.Label}}…</option>
+    {{range .Choices}}<option value="{{.Key}}">{{$.Label}} {{.Label}}</option>{{end}}
+  </select>
+  <input type="date" name="until" min="{{.Min}}" aria-label="Pause until" data-field="Pause until" data-pause-until>
+  <button class="ghost small" data-pause-go>{{.Label}}</button>
+</form>
+{{end}}
