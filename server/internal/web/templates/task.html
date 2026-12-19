@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$t := .Data.Task}}{{$s := status $t .Now}}
-<p class="crumbs"><a href="/">← Tasks</a></p>
+<p class="crumbs"><a class="back" href="/">Tasks</a></p>
 <div data-live="task">
 <div class="page-head">
   <h1>{{$t.Title}} <span class="pill {{$s}}">{{$s}}{{with $t.State.PausedUntil}} until {{untilDay . $t.Timezone}}{{end}}</span></h1>

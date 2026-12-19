@@ -79,6 +79,14 @@ function withPrefs(f: TaskInput, p: NewTaskPrefs): TaskInput {
   return out;
 }
 
+const UNCHANGED = 'No changes to save.';
+
+// sameKey is a form's settings as one string, for telling whether an edit
+// changed anything (weekdays in any order, the title's ends trimmed).
+function sameKey(f: TaskInput): string {
+  return JSON.stringify({ ...f, title: f.title.trim(), notes: f.notes.trim(), weekdays: [...(f.weekdays ?? [])].sort() });
+}
+
 type Props = {
   api: Api;
   me: Me | null;
@@ -93,6 +101,8 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   const [form, setForm] = useState<TaskInput>(() =>
     editing ? { ...editing.task.input, weekdays: editing.task.input.weekdays ?? [] } : newInput(me)
   );
+  // The task as it was opened: an edit can't be saved until it differs.
+  const [opened] = useState(() => (editing ? sameKey(form) : ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
@@ -145,7 +155,9 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             ? 'Choose a time zone.'
             : !(form.reminder_interval_hours >= 1)
               ? 'Hours between reminders must be at least 1.'
-              : '';
+              : editing && sameKey(form) === opened
+                ? UNCHANGED
+                : '';
 
   // A new task starts from the schedule, reminder and paused settings last
   // used on this phone, and remembers them as they change.
@@ -391,7 +403,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
           <Switch value={form.paused} onValueChange={(v) => set('paused', v)} trackColor={{ true: t.accent }} />
         </View>
         <Button title={editing ? 'Save' : 'Create task'} onPress={save} busy={busy} disabled={problem !== ''} />
-        {problem && !clash ? <Hint style={{ marginTop: 8, color: t.due }}>{problem}</Hint> : null}
+        {problem && !clash ? <Hint style={{ marginTop: 8, color: problem === UNCHANGED ? t.muted : t.due }}>{problem}</Hint> : null}
         {editing ? <Hint style={{ marginTop: 8 }}>Saving restarts the current occurrence from the new schedule.</Hint> : null}
       </ScrollView>
     </KeyboardAvoidingView>

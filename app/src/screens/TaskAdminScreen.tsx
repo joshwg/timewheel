@@ -245,12 +245,13 @@ export function TaskAdminScreen({
             : `${relative(item.due_at)} · ${when(item.due_at, item.timezone)}`}
       </Text>
       <View style={styles.actions}>
-        <Button small kind="ghost" title="Edit" busy={busy === `e${item.id}`} disabled={busy !== ''} onPress={() => edit(item)} />
+        <Button small kind="ghost" title="Edit" style={styles.action} busy={busy === `e${item.id}`} disabled={busy !== ''} onPress={() => edit(item)} />
         {item.status === 'paused' ? (
           <Button
             small
             kind="ghost"
             title="Resume"
+            style={styles.action}
             busy={busy === `p${item.id}`}
             disabled={busy !== ''}
             onPress={() => run(`p${item.id}`, () => api.setPaused(item.id, false))}
@@ -258,13 +259,14 @@ export function TaskAdminScreen({
         ) : item.due_at ? (
           <PauseMenu
             small
+            style={styles.action}
             busy={busy === `p${item.id}`}
             disabled={busy !== ''}
             onPause={(p: PauseFor) => run(`p${item.id}`, () => api.setPaused(item.id, true, p))}
           />
         ) : null}
         {item.can_delete ? (
-          <Button small kind="danger" title="Delete" busy={busy === `d${item.id}`} disabled={busy !== ''} onPress={() => confirmDelete(item)} />
+          <Button small kind="dangerGhost" title="Delete" style={styles.action} busy={busy === `d${item.id}`} disabled={busy !== ''} onPress={() => confirmDelete(item)} />
         ) : null}
       </View>
     </Pressable>
@@ -412,7 +414,8 @@ const styles = StyleSheet.create({
   row: { padding: 12, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, borderLeftWidth: 5, marginBottom: 8 },
   title: { fontSize: 16, fontWeight: '600' },
   inBooks: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
+  action: { minWidth: 84, height: 34 }, // Edit, Pause and Delete the same size
   book: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, padding: 12, marginBottom: 8 },
   bookRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   twisty: { width: 22, alignItems: 'center' },

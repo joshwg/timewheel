@@ -4,7 +4,7 @@
 // the end in the task's time zone.
 import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import React, { useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import type { PauseFor } from './api';
 import { isoDate } from './format';
@@ -30,9 +30,10 @@ type Props = {
   busy?: boolean;
   disabled?: boolean;
   small?: boolean;
+  style?: ViewStyle; // the button's
 };
 
-export function PauseMenu({ title = 'Pause', onPause, busy, disabled, small }: Props) {
+export function PauseMenu({ title = 'Pause', onPause, busy, disabled, small, style }: Props) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const [iosDate, setIosDate] = useState<Date | null>(null); // the date being picked on iOS
@@ -58,7 +59,7 @@ export function PauseMenu({ title = 'Pause', onPause, busy, disabled, small }: P
   };
   return (
     <>
-      <Button kind="ghost" small={small} title={title} busy={busy} disabled={disabled} onPress={() => setOpen(true)} />
+      <Button kind="ghost" small={small} title={title} busy={busy} disabled={disabled} style={style} onPress={() => setOpen(true)} />
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
           <Pressable style={[styles.sheet, { backgroundColor: t.card, borderColor: t.line }]} onPress={() => {}}>

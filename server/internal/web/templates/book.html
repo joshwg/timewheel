@@ -1,6 +1,6 @@
 {{define "content"}}
 {{$b := .Data.Book}}{{$d := .Data}}
-<p class="crumbs"><a href="/books">← Task Admin</a></p>
+<p class="crumbs"><a class="back" href="/books">Task Admin</a></p>
 <div class="page-head">
   <h1>{{$b.Name}}{{if $d.CanEdit}} <a class="edit-link" href="#details" data-edit-details title="Edit the list's name and details" aria-label="Edit the list's name and details">{{template "editIcon"}}</a>{{end}} {{if $b.Public}}<span class="badge">Public</span>{{end}}</h1>
   <div class="row">

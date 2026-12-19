@@ -1,7 +1,7 @@
 {{define "content"}}
 {{$u := .Data.Edit}}
 {{$self := eq $u.ID .User.ID}}
-<p class="crumbs"><a href="/admin/users">← Users</a></p>
+<p class="crumbs"><a class="back" href="/admin/users">Users</a></p>
 <h1>{{$u.Name}} <small class="hint">{{$u.Username}}</small>{{if $u.Disabled}} <span class="pill paused">disabled</span>{{end}}</h1>
 <div class="grid2">
 <section class="card">

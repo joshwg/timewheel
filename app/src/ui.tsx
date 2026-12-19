@@ -16,7 +16,7 @@ import { type Theme, useTheme } from './theme';
 type ButtonProps = {
   title: string;
   onPress: () => void;
-  kind?: 'primary' | 'ghost' | 'danger';
+  kind?: 'primary' | 'ghost' | 'danger' | 'dangerGhost'; // dangerGhost: outlined, in the error colour
   disabled?: boolean;
   busy?: boolean;
   small?: boolean;
@@ -26,8 +26,8 @@ type ButtonProps = {
 export function Button({ title, onPress, kind = 'primary', disabled, busy, small, style }: ButtonProps) {
   const t = useTheme();
   const bg = kind === 'primary' ? t.accent : kind === 'danger' ? t.err : 'transparent';
-  const fg = kind === 'ghost' ? t.accent : kind === 'danger' ? '#FFFFFF' : t.onAccent;
-  const border = kind === 'danger' ? t.err : t.accent;
+  const fg = kind === 'ghost' ? t.accent : kind === 'danger' ? '#FFFFFF' : kind === 'dangerGhost' ? t.err : t.onAccent;
+  const border = kind === 'danger' || kind === 'dangerGhost' ? t.err : t.accent;
   return (
     <Pressable
       accessibilityRole="button"
@@ -159,7 +159,8 @@ export function Header({
     <View style={[styles.header, { borderColor: t.line, backgroundColor: t.card }]}>
       {onBack ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} hitSlop={12} style={styles.back}>
-          <Text style={{ color: t.accent, fontSize: 17 }}>‹ Back</Text>
+          <View style={[styles.chevron, { borderColor: t.accent }]} />
+          <Text style={{ color: t.accent, fontSize: 17, fontWeight: '600' }}>Back</Text>
         </Pressable>
       ) : null}
       <Text style={[styles.headerTitle, { color: t.fg }]} numberOfLines={1}>
@@ -216,7 +217,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  back: { paddingRight: 10 },
+  back: { paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  // The back chevron, as on the website: two sides of a rotated square,
+  // as tall as the text's capitals.
+  chevron: { width: 9, height: 9, marginLeft: 4, borderLeftWidth: 2.2, borderBottomWidth: 2.2, borderRadius: 1, transform: [{ rotate: '45deg' }] },
   headerTitle: { flex: 1, fontSize: 18, fontWeight: '700' },
   headerRight: { flexDirection: 'row', alignItems: 'center' },
 });
