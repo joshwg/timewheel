@@ -253,6 +253,34 @@ func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events
 	})
 }
 
+// UndoAnswer takes back event e (a task's done or skipped): it puts the
+// task's state back from old to prev and deletes e from the task's history
+// and the activity log, as if it never happened. It returns ErrConflict if
+// the state is no longer old.
+func (s *Store) UndoAnswer(e Event, old, prev TaskState, now time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		t, err := scanTask(tx.QueryRow("SELECT "+taskCols+taskFrom+"WHERE t.id = ?", e.TaskID))
+		if err != nil {
+			return err
+		}
+		if !t.State.Equal(old) {
+			return ErrConflict
+		}
+		if _, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
+			updated_at = ? WHERE id = ?`, prev.Paused, msPtr(prev.DueAt), msPtr(prev.NotifiedAt), prev.RemindersSent,
+			msPtr(prev.LastNotifiedAt), ms(now), e.TaskID); err != nil {
+			return err
+		}
+		if err := affected(tx.Exec("DELETE FROM task_events WHERE id = ? AND task_id = ?", e.ID, e.TaskID)); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`DELETE FROM activity WHERE id = (SELECT id FROM activity
+			WHERE subject_type = 'task' AND subject_id = ? AND kind = ? AND at = ? ORDER BY id DESC LIMIT 1)`,
+			e.TaskID, e.Kind, ms(e.At))
+		return err
+	})
+}
+
 // DeleteTask deletes a task and its history; the activity log keeps a
 // "deleted" entry by user by.
 func (s *Store) DeleteTask(id, by int64, now time.Time) error {

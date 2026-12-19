@@ -298,15 +298,24 @@ type ActivityJSON struct {
 	Detail string    `json:"detail"`
 	TaskID *int64    `json:"task_id"`
 	BookID *int64    `json:"book_id"`
+	// CanUndo: this is a done or skipped of task TaskID that can still be
+	// taken back (POST /api/v1/tasks/{id}/undo).
+	CanUndo bool `json:"can_undo,omitempty"`
 }
 
 // activity lists the caller's family log: ?type= (tasks.ActivityTypes),
-// ?before= an id for older entries, ?today=1 for today's only.
+// ?before= an id for older entries, ?today=1 for today's only, ?q= a search
+// of names, details and who did it.
 func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 	in := r.URL.Query()
 	before, _ := strconv.ParseInt(in.Get("before"), 10, 64)
 	list, more, err := a.Tasks.Activity(from(r).User, tasks.ActivityQuery{Type: in.Get("type"), Before: before,
-		Today: in.Get("today") == "1"})
+		Today: in.Get("today") == "1", Search: in.Get("q")})
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
+	undo, err := a.Tasks.UndoableEntries(from(r).User, list)
 	if err != nil {
 		a.serverError(w, err)
 		return
@@ -314,7 +323,7 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 	out := make([]ActivityJSON, 0, len(list))
 	for _, e := range list {
 		l := tasks.DescribeActivity(e)
-		j := ActivityJSON{ID: e.ID, At: e.At, Who: l.Who, What: l.What, Detail: l.Detail}
+		j := ActivityJSON{ID: e.ID, At: e.At, Who: l.Who, What: l.What, Detail: l.Detail, CanUndo: undo[e.ID]}
 		if e.Exists {
 			id := e.SubjectID
 			if e.SubjectType == store.SubjectTask {

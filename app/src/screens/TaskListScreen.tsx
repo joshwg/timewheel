@@ -1,5 +1,6 @@
-// TaskListScreen is the home screen: what is due now (with Done, Tomorrow
-// and Skip buttons), what is coming up, and paused or finished tasks,
+// TaskListScreen is the home screen: today's activities (what is due,
+// with Done, Tomorrow and Skip buttons, then what was done today, struck
+// through), what is coming up, and paused or finished tasks,
 // with a search and (under "Filter and sort") the website's filters and
 // sort orders.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -127,14 +128,20 @@ export function TaskListScreen({
     setRefreshing(false);
   };
 
-  // act answers a task from the list: done, tomorrow (put off a day) or
-  // skip (not doing it this time).
-  const act = async (task: Task, what: 'done' | 'postpone' | 'skip') => {
+  // act answers a task from the list: done, tomorrow (put off a day), skip
+  // (not doing it this time) or undo (take back today's done or skip).
+  const act = async (task: Pick<Task, 'id'>, what: 'done' | 'postpone' | 'skip' | 'undo') => {
     setBusyId(task.id);
     setBusyWhat(what);
     try {
-      await (what === 'done' ? api.complete(task.id) : what === 'postpone' ? api.postpone(task.id) : api.skip(task.id));
-      dismissTask(task.id).catch(() => {});
+      await (what === 'done'
+        ? api.complete(task.id)
+        : what === 'postpone'
+          ? api.postpone(task.id)
+          : what === 'skip'
+            ? api.skip(task.id)
+            : api.undo(task.id));
+      if (what !== 'undo') dismissTask(task.id).catch(() => {});
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -154,7 +161,14 @@ export function TaskListScreen({
     { key: NO_BOOK, label: 'In no task list' },
   ];
   const narrowedBy = isNarrowed(filter);
-  const due = shown.filter((x) => x.status === 'due' || x.status === 'overdue');
+  const isDue = (x: Task) => x.status === 'due' || x.status === 'overdue';
+  // Done today and not due again yet: shown struck through under today's
+  // activities, and still listed under Upcoming (or Finished) at its next time.
+  const isDoneToday = (x: Task) => !!x.done_today && !isDue(x);
+  // Struck through whatever the timeframe; under Upcoming only when the
+  // next time falls in it.
+  const doneToday = search(list ?? [], { ...filter, frame: '' }, me).shown.filter(isDoneToday);
+  const due = [...shown.filter(isDue), ...doneToday];
   const upcoming = shown.filter((x) => x.status === 'upcoming');
   const inactive = shown.filter((x) => x.status === 'paused' || x.status === 'finished');
   const searching = q.trim() !== '' || narrowedBy;
@@ -162,7 +176,7 @@ export function TaskListScreen({
   // Upcoming stays (with its timeframe chips) while the list is narrowed,
   // so a timeframe with nothing in it can be changed back.
   const sections = [
-    { key: 'due', title: 'Due now', data: due, tone: t.due },
+    { key: 'due', title: 'Today Activities', data: due, tone: t.due },
     { key: 'upcoming', title: 'Upcoming', data: upcoming, tone: t.fg },
     { key: 'inactive', title: 'Paused and finished', data: inactive, tone: t.muted },
   ].filter((s) => s.data.length > 0 || (s.key === 'upcoming' && narrowed && (filter.status === '' || filter.status === 'upcoming')));
@@ -290,13 +304,18 @@ export function TaskListScreen({
           list && list.length > 0 && today ? (
             <View style={{ marginTop: 18 }}>
               <View style={styles.todayHead}>
-                <Text style={[styles.section, { color: t.fg, marginTop: 0 }]}>Today</Text>
+                <Text style={[styles.section, { color: t.fg, marginTop: 0 }]}>Things I Did Today</Text>
                 <Pressable accessibilityRole="button" onPress={onActivity} hitSlop={12}>
                   <Text style={{ color: t.accent }}>All activity</Text>
                 </Pressable>
               </View>
               {today.entries.length > 0 ? (
-                <ActivityList entries={today.entries.slice(0, TODAY_SHOWN)} onOpenTask={onOpen} onOpenBook={onOpenBook} />
+                <ActivityList
+                  entries={today.entries.slice(0, TODAY_SHOWN)}
+                  onOpenTask={onOpen}
+                  onOpenBook={onOpenBook}
+                  onUndo={(id) => act({ id }, 'undo')}
+                />
               ) : (
                 <Hint style={{ marginTop: 0 }}>Nothing has happened yet today.</Hint>
               )}
@@ -309,79 +328,110 @@ export function TaskListScreen({
           ) : null
         }
         stickySectionHeadersEnabled={false}
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => onOpen(item.id)}
-            style={({ pressed }) => [
-              styles.row,
-              {
-                backgroundColor: item.status === 'due' || item.status === 'overdue' ? t.dueTint : t.card,
-                borderColor: t.line,
-                borderLeftColor: statusColor(t, item.status),
-                opacity: pressed ? 0.7 : item.status === 'paused' || item.status === 'finished' ? 0.75 : 1,
-              },
-            ]}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: t.fg }]} numberOfLines={2}>
+        renderItem={({ item, section }) =>
+          section.key === 'due' && isDoneToday(item) ? (
+            <Pressable
+              onPress={() => onOpen(item.id)}
+              accessibilityLabel={`${item.title}, done today`}
+              style={({ pressed }) => [
+                styles.row,
+                { backgroundColor: t.card, borderColor: t.line, borderLeftColor: t.muted, opacity: pressed ? 0.7 : 1 },
+              ]}
+            >
+              <Text style={[styles.title, styles.doneTitle, { color: t.muted }]} numberOfLines={2}>
                 {item.title}
               </Text>
-              <Text style={{ color: t.muted, fontSize: 13 }} numberOfLines={1}>
-                {item.schedule}
-                {item.shared ? ` · ${item.assignee_name || 'Family'}` : ''}
-              </Text>
-              {item.books?.length ? (
-                <View style={styles.inBooks} accessibilityLabel={`In task lists: ${item.books.map((b) => b.name).join(', ')}`}>
-                  <BookIcon color={t.accent} size={12} />
-                  <Text style={{ color: t.accent, fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
-                    {item.books.map((b) => b.name).join(', ')}
-                  </Text>
-                </View>
-              ) : null}
-              <Text style={{ color: statusColor(t, item.status), fontSize: 13, marginTop: 2 }}>
-                {item.status === 'paused'
-                  ? 'Paused'
-                  : item.status === 'finished'
-                    ? 'Finished'
-                    : `${relative(item.due_at)} · ${when(item.due_at, item.timezone)}`}
-              </Text>
-            </View>
-            {item.due_at && item.status !== 'paused' && item.status !== 'finished' ? (
-              <View style={styles.actions}>
+              {item.can_undo ? (
                 <Button
                   small
-                  kind={item.status === 'upcoming' ? 'ghost' : 'primary'}
-                  title="Done"
-                  busy={busyId === item.id && busyWhat === 'done'}
-                  disabled={busyId === item.id && busyWhat !== 'done'}
-                  onPress={() => act(item, 'done')}
+                  kind="ghost"
+                  title="Undo"
+                  busy={busyId === item.id && busyWhat === 'undo'}
+                  disabled={busyId === item.id && busyWhat !== 'undo'}
+                  onPress={() => act(item, 'undo')}
                 />
-                {item.status === 'upcoming' ? null : (
-                  <>
-                    {item.can_postpone ? (
+              ) : null}
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => onOpen(item.id)}
+              style={({ pressed }) => [
+                styles.row,
+                {
+                  backgroundColor: item.status === 'due' || item.status === 'overdue' ? t.dueTint : t.card,
+                  borderColor: t.line,
+                  borderLeftColor: statusColor(t, item.status),
+                  opacity: pressed ? 0.7 : item.status === 'paused' || item.status === 'finished' ? 0.75 : 1,
+                },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.title, { color: t.fg }]} numberOfLines={2}>
+                  {item.title}
+                </Text>
+                <Text style={{ color: t.muted, fontSize: 13 }} numberOfLines={1}>
+                  {item.schedule}
+                  {item.shared ? ` · ${item.assignee_name || 'Family'}` : ''}
+                </Text>
+                {item.books?.length ? (
+                  <View style={styles.inBooks} accessibilityLabel={`In task lists: ${item.books.map((b) => b.name).join(', ')}`}>
+                    <BookIcon color={t.accent} size={12} />
+                    <Text style={{ color: t.accent, fontSize: 13, flexShrink: 1 }} numberOfLines={1}>
+                      {item.books.map((b) => b.name).join(', ')}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text
+                  style={{
+                    color: statusColor(t, item.status),
+                    fontSize: 13,
+                    marginTop: 2,
+                  }}
+                >
+                  {item.status === 'paused'
+                    ? 'Paused'
+                    : item.status === 'finished'
+                      ? 'Finished'
+                      : `${relative(item.due_at)} · ${when(item.due_at, item.timezone)}`}
+                </Text>
+              </View>
+              {item.due_at && item.status !== 'paused' && item.status !== 'finished' ? (
+                <View style={styles.actions}>
+                  <Button
+                    small
+                    kind={item.status === 'upcoming' ? 'ghost' : 'primary'}
+                    title="Done"
+                    busy={busyId === item.id && busyWhat === 'done'}
+                    disabled={busyId === item.id && busyWhat !== 'done'}
+                    onPress={() => act(item, 'done')}
+                  />
+                  {item.status === 'upcoming' ? null : (
+                    <>
+                      {item.can_postpone ? (
+                        <Button
+                          small
+                          kind="ghost"
+                          title="Tomorrow"
+                          busy={busyId === item.id && busyWhat === 'postpone'}
+                          disabled={busyId === item.id && busyWhat !== 'postpone'}
+                          onPress={() => act(item, 'postpone')}
+                        />
+                      ) : null}
                       <Button
                         small
                         kind="ghost"
-                        title="Tomorrow"
-                        busy={busyId === item.id && busyWhat === 'postpone'}
-                        disabled={busyId === item.id && busyWhat !== 'postpone'}
-                        onPress={() => act(item, 'postpone')}
+                        title="Skip"
+                        busy={busyId === item.id && busyWhat === 'skip'}
+                        disabled={busyId === item.id && busyWhat !== 'skip'}
+                        onPress={() => act(item, 'skip')}
                       />
-                    ) : null}
-                    <Button
-                      small
-                      kind="ghost"
-                      title="Skip"
-                      busy={busyId === item.id && busyWhat === 'skip'}
-                      disabled={busyId === item.id && busyWhat !== 'skip'}
-                      onPress={() => act(item, 'skip')}
-                    />
-                  </>
-                )}
-              </View>
-            ) : null}
-          </Pressable>
-        )}
+                    </>
+                  )}
+                </View>
+              ) : null}
+            </Pressable>
+          )
+        }
       />
       <Pressable
         accessibilityRole="button"
@@ -419,6 +469,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   title: { fontSize: 16, fontWeight: '600' },
+  doneTitle: { flex: 1, fontWeight: '400', textDecorationLine: 'line-through' },
   empty: { alignItems: 'center', marginTop: 60 },
   fab: {
     position: 'absolute',

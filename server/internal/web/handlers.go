@@ -87,10 +87,9 @@ func (s *Server) privacyPage(w http.ResponseWriter, r *http.Request) {
 // ---- account ----
 
 type accountData struct {
-	Profile   store.Profile
-	Devices   []store.Device
-	Timezones []string
-	Members   []store.User
+	Profile store.Profile
+	Devices []store.Device
+	Members []store.User
 	// Tests are the "send a test" buttons, one per channel.
 	Tests []testButton
 	// Unsaved is set when the profile form shows a failed save's values.
@@ -99,7 +98,7 @@ type accountData struct {
 
 func (s *Server) accountData(u store.User) (accountData, error) {
 	d := accountData{Profile: store.Profile{DisplayName: u.DisplayName, Email: u.Email, Phone: u.Phone,
-		Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, Clock24: u.Clock24}, Timezones: Timezones}
+		Timezone: u.Timezone, NotifyPush: u.NotifyPush, NotifyEmail: u.NotifyEmail, Clock24: u.Clock24}}
 	for _, t := range testKinds {
 		t.Blocked = s.cfg.Tasks.TestBlocked(u, t.Kind)
 		d.Tests = append(d.Tests, t)

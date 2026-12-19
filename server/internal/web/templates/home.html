@@ -76,10 +76,17 @@
   {{else}}{{.Data.Total}} match{{if ne .Data.Total 1}}es{{end}}.{{end}}
 </p>
 {{end}}
-{{if .Data.Due}}
+{{if or .Data.Due .Data.DoneToday}}
 <section>
-  <h2 class="section-due">Due now</h2>
-  <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}</ul>
+  <h2 class="section-due">Today Activities</h2>
+  <ul class="tasks">{{range .Data.Due}}{{template "row" (row . $now $.Data.InBooks)}}{{end}}
+    {{range .Data.DoneToday}}<li class="task done-today" data-task="{{.ID}}">
+      <a class="task-main" href="/tasks/{{.ID}}"><span class="title">{{.Title}}</span></a>
+      {{if index $.Data.Undo .ID}}<span class="task-actions">
+        <form method="post" action="/tasks/{{.ID}}/undo"><input type="hidden" name="back" value="list">
+          <button class="ghost" title="Not done after all: it goes back to waiting, and the done comes off the log">Undo</button></form>
+      </span>{{end}}
+    </li>{{end}}</ul>
 </section>
 {{end}}
 {{if or (eq .Data.F.Status "") (eq .Data.F.Status "upcoming")}}
@@ -107,9 +114,9 @@
 {{end}}
 </div>
 <section class="today" data-live="today">
-  <div class="section-head"><h2>Today</h2><a href="/activity">All activity</a></div>
+  <div class="section-head"><h2>Things I Did Today</h2><a href="/activity">All activity</a></div>
   {{if .Data.Today}}
-  {{template "activity" (activityIn .Data.Today .User.Timezone)}}
+  {{template "activity" (activityIn .Data.Today .User.Timezone "list")}}
   {{if .Data.TodayMore}}<p class="hint"><a href="/activity">More today →</a></p>{{end}}
   {{else}}<p class="hint">Nothing has happened yet today.</p>{{end}}
 </section>

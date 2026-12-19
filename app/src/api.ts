@@ -77,6 +77,10 @@ export type Task = {
   // The recipe books holding it (absent from older servers).
   books?: TaskBook[];
   input: TaskInput;
+  // Someone marked it done today (task list only; absent from older servers).
+  done_today?: boolean;
+  // Today's done or skipped can still be undone (task list only).
+  can_undo?: boolean;
 };
 
 export type TaskEvent = {
@@ -132,6 +136,8 @@ export type Activity = {
   detail: string;
   task_id: number | null;
   book_id: number | null;
+  // A done or skipped of task_id that can still be undone (absent from older servers).
+  can_undo?: boolean;
 };
 
 export type ActivityType = '' | 'task' | 'notified' | 'book' | 'device';
@@ -265,12 +271,17 @@ export class Api {
   deleteTask = (id: number) => this.call<void>('DELETE', `/api/v1/tasks/${id}`);
   complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
   skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
+  // undo takes back today's done or skipped: the task is due again, the
+  // done comes off the log, and the people it's for are told.
+  undo = (id: number) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/undo`);
   // postpone puts the current occurrence off until tomorrow, same time.
   postpone = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/postpone`, { note });
   setPaused = (id: number, paused: boolean) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/pause`, { paused });
 
-  activity = (opts: { type?: ActivityType; before?: number; today?: boolean } = {}) => {
+  // q searches names, details and who did it (ignored by older servers).
+  activity = (opts: { type?: ActivityType; before?: number; today?: boolean; q?: string } = {}) => {
     const p = new URLSearchParams();
+    if (opts.q?.trim()) p.set('q', opts.q.trim());
     if (opts.type) p.set('type', opts.type);
     if (opts.before) p.set('before', String(opts.before));
     if (opts.today) p.set('today', '1');

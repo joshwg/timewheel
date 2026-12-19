@@ -51,6 +51,7 @@ func (a *API) Register(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/v1/tasks/{id}", a.device(a.deleteTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/complete", a.device(a.completeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/skip", a.device(a.skipTask))
+	m.HandleFunc("POST /api/v1/tasks/{id}/undo", a.device(a.undoTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/postpone", a.device(a.postponeTask))
 	m.HandleFunc("POST /api/v1/tasks/{id}/pause", a.device(a.pauseTask))
 	m.HandleFunc("GET /api/v1/activity", a.device(a.activity))
@@ -161,7 +162,7 @@ func (a *API) taskError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "no such task")
 	case errors.Is(err, tasks.ErrForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, store.ErrConflict):
+	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrCantUndo), errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		a.serverError(w, err)
@@ -234,6 +235,12 @@ type TaskJSON struct {
 	// Books are the recipe books u can see that hold the task.
 	Books []TaskBookJSON `json:"books"`
 	Input tasks.Input    `json:"input"`
+	// DoneToday: someone marked it done since midnight in the user's time
+	// zone (set by the task list only).
+	DoneToday bool `json:"done_today,omitempty"`
+	// CanUndo: today's done or skipped can still be taken back (POST
+	// .../undo; set by the task list only).
+	CanUndo bool `json:"can_undo,omitempty"`
 }
 
 // TaskBookJSON is a recipe book holding a task; RecipeID is its copy
@@ -450,10 +457,27 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, err)
 		return
 	}
+	done, err := a.Tasks.DoneToday(u)
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
+	var doneIDs []int64
+	for id := range done {
+		doneIDs = append(doneIDs, id)
+	}
+	undo, err := a.Tasks.Undoable(u, doneIDs)
+	if err != nil {
+		a.serverError(w, err)
+		return
+	}
 	now := time.Now()
 	out := make([]TaskJSON, 0, len(list))
 	for _, t := range list {
-		out = append(out, taskJSON(u, t, now, links[t.ID]))
+		j := taskJSON(u, t, now, links[t.ID])
+		j.DoneToday = done[t.ID]
+		_, j.CanUndo = undo[t.ID]
+		out = append(out, j)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
 }
@@ -527,6 +551,16 @@ func (a *API) completeTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) skipTask(w http.ResponseWriter, r *http.Request) {
 	a.finish(w, r, a.Tasks.Skip)
+}
+
+// undoTask takes back today's done or skipped (tasks.Service.Undo).
+func (a *API) undoTask(w http.ResponseWriter, r *http.Request) {
+	u := from(r).User
+	if err := a.Tasks.Undo(u, pathID(r)); err != nil {
+		a.taskError(w, err)
+		return
+	}
+	a.writeTask(w, u, pathID(r), http.StatusOK)
 }
 
 func (a *API) postponeTask(w http.ResponseWriter, r *http.Request) {

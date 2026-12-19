@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+
+	"timewheel/internal/fold"
 )
 
 // What an activity entry is about.
@@ -88,6 +90,9 @@ type ActivityFilter struct {
 	// Since only entries from then on.
 	Before int64
 	Since  time.Time
+	// Search, when set, lists only entries whose subject, detail or
+	// actor's name contains it, case ignored.
+	Search string
 	Limit  int
 }
 
@@ -122,6 +127,11 @@ func (s *Store) ListActivity(f ActivityFilter) ([]Activity, error) {
 	if f.Before > 0 {
 		where = append(where, "a.id < ?")
 		args = append(args, f.Before)
+	}
+	if f.Search != "" {
+		where = append(where, "(instr(fold(a.subject), ?) > 0 OR instr(fold(a.detail), ?) > 0 OR instr(fold(a.actor_name), ?) > 0)")
+		k := fold.Key(f.Search)
+		args = append(args, k, k, k)
 	}
 	if !f.Since.IsZero() {
 		where = append(where, "a.at >= ?")

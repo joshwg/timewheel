@@ -7,7 +7,9 @@
 // An occurrence's life: upcoming (DueAt set, NotifiedAt nil) → due (the
 // loop announced it: NotifiedAt set, follow-up reminders every
 // ReminderIntervalHours up to ReminderMax) → done or skipped by a person,
-// or missed when the next occurrence comes round first. A person may also
+// or missed when the next occurrence comes round or the reminders run out
+// (one interval after the last), whichever is first; then the people it is
+// for are told, and it moves on to the next occurrence. A person may also
 // put it off until tomorrow, which makes it upcoming again. Each move goes to
 // the task's history.
 package tasks
@@ -35,6 +37,9 @@ var (
 	ErrForbidden = errors.New("you can't change that task")
 	// ErrNothingDue: the task has no occurrence to complete or skip.
 	ErrNothingDue = errors.New("that task has nothing due")
+	// ErrCantUndo: the task has no done or skipped from today to take
+	// back, or something has happened to it since.
+	ErrCantUndo = errors.New("that can't be undone any more")
 )
 
 // InvalidError is a problem with what the user entered; its message is
@@ -228,7 +233,6 @@ func (s *Service) build(u store.User, in Input, t *store.Task) error {
 	if in.ReminderMax < 0 || in.ReminderMax > config.ReminderMaxCount {
 		return invalid("follow-up reminders must be between 0 and %d", config.ReminderMaxCount)
 	}
-	t.ReminderMax = in.ReminderMax
 	t.ReminderIntervalHours = in.ReminderHrs
 	if t.ReminderIntervalHours == 0 {
 		t.ReminderIntervalHours = 24
@@ -236,6 +240,9 @@ func (s *Service) build(u store.User, in Input, t *store.Task) error {
 	if t.ReminderIntervalHours < config.ReminderMinIntervalHours || t.ReminderIntervalHours > config.ReminderMaxIntervalHours {
 		return invalid("hours between reminders must be between %d and %d", config.ReminderMinIntervalHours, config.ReminderMaxIntervalHours)
 	}
+	// The follow-ups must fit before the next occurrence (the forms warn
+	// when they cut the count down; the API cuts it quietly).
+	t.ReminderMax = min(in.ReminderMax, MaxReminders(r, t.ReminderIntervalHours))
 
 	// Sharing and assignment. An edit by a family member keeps the task's
 	// family; a new or private task uses the editor's.
@@ -362,6 +369,19 @@ func (s *Service) Delete(u store.User, id int64) error {
 	return nil
 }
 
+// MaxReminders is the most follow-up reminders, hours apart, that fit
+// before r's next occurrence: all of them within the shortest gap between
+// occurrences less an hour (so a daily task can be reminded 3 times every
+// 6 hours, not 4). A one-time task is held only by config.ReminderMaxCount.
+// app.js and app/src/reminders.ts work it out the same way.
+func MaxReminders(r schedule.Rule, hours int) int {
+	gap, ok := r.ShortestGapHours()
+	if !ok || hours <= 0 {
+		return config.ReminderMaxCount
+	}
+	return min(config.ReminderMaxCount, max(gap-1, 0)/hours)
+}
+
 // ---- acting on occurrences ----
 
 // Complete marks the task's current occurrence done (even before it is
@@ -463,6 +483,173 @@ func (s *Service) finish(u store.User, id int64, kind, note string) error {
 	return store.ErrConflict
 }
 
+// ---- undo ----
+
+// undoScan is how far back in a task's history Undo looks for the
+// reminders sent for the occurrence it puts back.
+const undoScan = 200
+
+// startOfToday is midnight today in u's time zone.
+func (s *Service) startOfToday(u store.User) time.Time {
+	local := s.now().In(loadLocation(u.Timezone))
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+}
+
+// lastAnswer returns the done or skipped that Undo would take back on
+// task id, with the state the task had before it: the task's latest event,
+// when it is a done or skipped from today (in u's time zone). Anything
+// later (an edit, a pause, the next occurrence's reminder) ends the chance.
+func (s *Service) lastAnswer(u store.User, id int64) (store.Event, store.TaskState, bool, error) {
+	evs, err := s.Store.Events(id, undoScan)
+	if err != nil || len(evs) == 0 {
+		return store.Event{}, store.TaskState{}, false, err
+	}
+	e := evs[0]
+	if (e.Kind != store.EventCompleted && e.Kind != store.EventSkipped) || e.DueAt == nil || e.At.Before(s.startOfToday(u)) {
+		return store.Event{}, store.TaskState{}, false, nil
+	}
+	// The occurrence comes back as it was: announced, with the follow-ups
+	// already sent, so the reminder loop carries on rather than starting over.
+	prev := store.TaskState{DueAt: e.DueAt}
+	for _, x := range evs[1:] {
+		if x.DueAt == nil || !x.DueAt.Equal(*e.DueAt) {
+			continue
+		}
+		at := x.At
+		switch x.Kind {
+		case store.EventNotified:
+			if prev.LastNotifiedAt == nil {
+				prev.LastNotifiedAt = &at
+			}
+			prev.NotifiedAt = &at
+		case store.EventReminded:
+			if prev.LastNotifiedAt == nil {
+				prev.LastNotifiedAt = &at
+			}
+			prev.RemindersSent++
+		}
+		if x.Kind == store.EventNotified {
+			break
+		}
+	}
+	if prev.NotifiedAt == nil {
+		prev.LastNotifiedAt, prev.RemindersSent = nil, 0
+	}
+	return e, prev, true, nil
+}
+
+// Undo takes back today's done or skipped on a task (see lastAnswer): the
+// occurrence is due again, and the done or skipped is gone from the
+// task's history and the activity log.
+func (s *Service) Undo(u store.User, id int64) error {
+	for range 3 { // retry if the reminder loop changes it meanwhile
+		t, err := s.Get(u, id)
+		if err != nil {
+			return err
+		}
+		e, prev, ok, err := s.lastAnswer(u, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrCantUndo
+		}
+		prev.Paused = t.State.Paused
+		err = s.Store.UndoAnswer(e, t.State, prev, s.now())
+		if err == nil {
+			what := "took back marking the task " + quote(t.Title) + " done"
+			if e.Kind == store.EventSkipped {
+				what = "took back skipping the task " + quote(t.Title)
+			}
+			s.TellOwner(u, t.OwnerID, t.FamilyID, what, fmt.Sprintf("/tasks/%d", t.ID))
+			// Tell the people it's for that it is waiting again, without
+			// holding up the page.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), undoNoticeTimeout)
+				defer cancel()
+				s.announceUndo(ctx, t, *e.DueAt, u.Name(), e.Kind == store.EventSkipped)
+			}()
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	return store.ErrConflict
+}
+
+// undoNoticeTimeout bounds sending the notice that a task was undone.
+const undoNoticeTimeout = 30 * time.Second
+
+// announceUndo tells t's recipients (see Recipients) that who took back a
+// done (or skipped) on the occurrence due at due, so it is waiting again.
+func (s *Service) announceUndo(ctx context.Context, t store.Task, due time.Time, who string, skipped bool) {
+	users, err := s.Recipients(t)
+	if err != nil {
+		s.Log.Printf("undo: task %d recipients: %v", t.ID, err)
+		return
+	}
+	if len(users) == 0 {
+		return
+	}
+	what := "marking it done"
+	if skipped {
+		what = "skipping it"
+	}
+	s.Notify.SendEach(ctx, users, func(r store.User) notify.Message {
+		m := notify.Message{Title: "Undone: " + t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		m.Body = fmt.Sprintf("%s undid %s. It's waiting to be done again (due %s).", who, what, FormatWhen(due, t.Timezone, r.Clock24))
+		if t.AssigneeName != "" && t.FamilyID != nil {
+			m.Body += " Assigned to " + t.AssigneeName + "."
+		}
+		return m
+	})
+}
+
+// Undoable returns which of the tasks ids (ones u can see) have a done or
+// skipped that Undo would take back, and that event's time.
+func (s *Service) Undoable(u store.User, ids []int64) (map[int64]time.Time, error) {
+	out := map[int64]time.Time{}
+	for _, id := range ids {
+		if _, ok := out[id]; ok {
+			continue
+		}
+		e, _, ok, err := s.lastAnswer(u, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out[id] = e.At
+		}
+	}
+	return out, nil
+}
+
+// UndoableEntries returns the ids of the activity entries in list that
+// Undo would take back: a task's done or skipped that is still its latest
+// event.
+func (s *Service) UndoableEntries(u store.User, list []store.Activity) (map[int64]bool, error) {
+	var ids []int64
+	for _, a := range list {
+		if a.SubjectType == store.SubjectTask && a.Exists && (a.Kind == store.EventCompleted || a.Kind == store.EventSkipped) {
+			ids = append(ids, a.SubjectID)
+		}
+	}
+	can, err := s.Undoable(u, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]bool{}
+	seen := map[int64]bool{}
+	for _, a := range list { // newest first: only a task's latest counts
+		if at, ok := can[a.SubjectID]; ok && !seen[a.SubjectID] && a.SubjectType == store.SubjectTask &&
+			(a.Kind == store.EventCompleted || a.Kind == store.EventSkipped) {
+			seen[a.SubjectID] = true
+			out[a.ID] = at.Equal(a.At)
+		}
+	}
+	return out, nil
+}
+
 // SetPaused pauses a task (no notifications) or resumes it from the next
 // occurrence after now.
 func (s *Service) SetPaused(u store.User, id int64, paused bool) error {
@@ -544,14 +731,15 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 }
 
-// step moves one active task along: marks a passed occurrence missed,
-// announces a newly due one, or sends a follow-up reminder. It saves the
-// new state before sending, so a task someone completes at the same moment
-// isn't announced twice.
+// step moves one active task along: marks an occurrence missed (and says
+// so), announces a newly due one, or sends a follow-up reminder. It saves
+// the new state before sending, so a task someone completes at the same
+// moment isn't announced twice.
 func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	loc := loadLocation(t.Timezone)
 	st := t.State
 	var events []store.Event
+	var missed *time.Time // the announced occurrence given up on, to tell people about
 
 	// Occurrences whose successor has already come round are missed (if
 	// announced) or passed over (if the server was down); jump to the
@@ -559,6 +747,8 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	if next, ok := t.Rule.Next(*st.DueAt, loc); ok && !next.After(now) {
 		if st.NotifiedAt != nil {
 			events = append(events, store.Event{Kind: store.EventMissed, DueAt: st.DueAt, At: now})
+			m := *st.DueAt
+			missed = &m
 		}
 		due := next
 		for range 10000 {
@@ -569,10 +759,23 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 			due = n
 		}
 		st = store.TaskState{DueAt: &due}
+	} else if st.NotifiedAt != nil && st.RemindersSent >= t.ReminderMax &&
+		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalHours)*time.Hour)) {
+		// Its reminders have run out: missed, and on to the next occurrence
+		// (none for a one-time task, which is then finished).
+		events = append(events, store.Event{Kind: store.EventMissed, DueAt: st.DueAt, At: now})
+		m := *st.DueAt
+		missed = &m
+		next := store.TaskState{}
+		if n, ok := t.Rule.Next(*st.DueAt, loc); ok {
+			next.DueAt = &n
+		}
+		st = next
 	}
 
 	kind := ""
 	switch {
+	case st.DueAt == nil:
 	case st.NotifiedAt == nil && !st.DueAt.After(now):
 		kind = store.EventNotified
 		st.NotifiedAt, st.LastNotifiedAt, st.RemindersSent = &now, &now, 0
@@ -588,11 +791,39 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	if err := s.Store.SetTaskState(t.ID, t.State, st, now, events...); err != nil {
 		return err
 	}
+	if missed != nil {
+		s.announceMissed(ctx, t, *missed, st.DueAt)
+	}
 	if kind == "" {
 		return nil
 	}
 	note := s.announce(ctx, t, *st.DueAt, kind == store.EventReminded, st.RemindersSent)
 	return s.Store.AddEvent(store.Event{TaskID: t.ID, Kind: kind, DueAt: st.DueAt, Note: note, At: now})
+}
+
+// announceMissed tells t's recipients that the occurrence due at due went
+// undone and was given up on; next is the occurrence after it (nil when
+// there is none).
+func (s *Service) announceMissed(ctx context.Context, t store.Task, due time.Time, next *time.Time) {
+	users, err := s.Recipients(t)
+	if err != nil {
+		s.Log.Printf("reminders: task %d recipients: %v", t.ID, err)
+		return
+	}
+	if len(users) == 0 {
+		return
+	}
+	s.Notify.SendEach(ctx, users, func(u store.User) notify.Message {
+		m := notify.Message{Title: "Missed: " + t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		m.Body = "Not done (was due " + FormatWhen(due, t.Timezone, u.Clock24) + ")."
+		if next != nil {
+			m.Body += " Next: " + FormatWhen(*next, t.Timezone, u.Clock24) + "."
+		}
+		if t.AssigneeName != "" && t.FamilyID != nil {
+			m.Body += " Assigned to " + t.AssigneeName + "."
+		}
+		return m
+	})
 }
 
 // Recipients returns who is notified about t: its assignee, else its

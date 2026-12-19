@@ -77,6 +77,8 @@ h2 { font-size: 1.1rem; margin: 18px 0 10px; }
 /* ---- forms ---- */
 label { display: block; margin-bottom: 12px; }
 label > input:not([type=checkbox]), label > select, label > textarea { display: block; width: 100%; margin-top: 4px; }
+.zone-device { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -6px 0 12px; }
+.zone-device[hidden] { display: none; }
 .row.wrap label { flex: 0 1 auto; }
 label.inline, label.chip { display: flex; align-items: center; gap: 8px; }
 label.inline > input:not([type=checkbox]) { display: inline-block; width: 5.5em; margin: 0; }
@@ -109,6 +111,8 @@ button.ghost:hover, .button.ghost:hover { background: var(--accent-tint); }
 button.danger { background: var(--err); border-color: var(--err); color: #fff; }
 button.small { padding: 3px 10px; font-size: 0.9rem; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
+.warn-note { background: var(--due-tint); color: var(--fg); border-left: 4px solid var(--due); padding: 8px 12px; border-radius: 6px; margin: 8px 0 0; }
+.warn-note[hidden] { display: none; }
 .msg { background: var(--ok-bg); color: var(--ok); padding: 8px 12px; border-radius: 6px; }
 .err { background: var(--err-bg); color: var(--err); padding: 8px 12px; border-radius: 6px; }
 .hint { color: var(--muted); font-size: 0.9rem; }
@@ -121,6 +125,8 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 8px; box-shadow: var(--shadow); }
 .task.due, .task.overdue { border-left-color: var(--due); background: linear-gradient(90deg, var(--due-tint), var(--card) 40%); }
 .task.paused, .task.finished { border-left-color: var(--paused); opacity: 0.8; }
+.task.done-today { border-left-color: var(--paused); }
+.task.done-today .title { font-weight: 400; color: var(--muted); text-decoration: line-through; }
 .task-main { text-decoration: none; color: var(--fg); min-width: 0; }
 .task-main .title { display: block; font-weight: 600; }
 .task-main .meta { display: block; color: var(--muted); font-size: 0.88rem; }
@@ -221,8 +227,9 @@ tr.off td:first-child { color: var(--muted); text-decoration: line-through; }
 /* ---- activity log ---- */
 .activity { list-style: none; margin: 0 0 16px; padding: 0; background: var(--card); border: 1px solid var(--line);
   border-radius: 10px; box-shadow: var(--shadow); }
-.activity li { display: grid; grid-template-columns: 11.5em 1fr; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.activity li { display: grid; grid-template-columns: 11.5em 1fr auto; align-items: start; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .activity li:last-child { border-bottom: 0; }
+.act-undo { margin: 0; }
 .activity time { color: var(--muted); font-size: 0.88rem; white-space: nowrap; }
 .activity-types { margin: 0 0 14px; }
 .today { margin-top: 28px; }

@@ -121,15 +121,90 @@
     repeat.addEventListener("change", update);
     if (shared) shared.addEventListener("change", update);
     update();
+
+    // The follow-up reminders must fit before the task comes round again:
+    // all of them within the shortest gap between occurrences less an hour
+    // (tasks.MaxReminders on the server, which works it out the same way).
+    // A count that doesn't fit is cut down, with a note saying so.
+    const remMax = form.elements.namedItem("reminder_max");
+    const remHours = form.elements.namedItem("reminder_hours");
+    const remWarn = form.querySelector("[data-reminder-warn]");
+    const countMax = remMax ? Number(remMax.getAttribute("max")) || 10 : 10;
+    const gapHours = function () {
+      const every = Math.max(1, parseInt(form.elements.namedItem("every").value, 10) || 1);
+      switch (repeat.value) {
+        case "daily": return 24 * every;
+        case "weekly": {
+          const days = Array.prototype.filter.call(form.querySelectorAll("input[name=weekday]"), function (c) { return c.checked; })
+            .map(function (c) { return Number(c.value); }).sort(function (a, b) { return a - b; });
+          if (!days.length) return 24 * 7 * every;
+          let gap = 7 * every - (days[days.length - 1] - days[0]);
+          for (let i = 1; i < days.length; i++) gap = Math.min(gap, days[i] - days[i - 1]);
+          return 24 * gap;
+        }
+        case "monthly": return 24 * 28 * every;
+        case "yearly": return 24 * 365 * every;
+      }
+      return 0; // once: doesn't repeat
+    };
+    const spanText = function (h) {
+      if (h % 24) return h + " hours";
+      const d = h / 24;
+      return d === 1 ? "a day" : d % 7 === 0 ? (d === 7 ? "a week" : d / 7 + " weeks") : d + " days";
+    };
+    const fitReminders = function () {
+      if (!remMax || !remHours) return;
+      const hours = parseInt(remHours.value, 10);
+      const gap = gapHours();
+      const fits = gap && hours > 0 ? Math.min(countMax, Math.floor(Math.max(gap - 1, 0) / hours)) : countMax;
+      remMax.max = String(fits);
+      const want = parseInt(remMax.value, 10) || 0;
+      if (want <= fits) {
+        remWarn.hidden = true;
+        return;
+      }
+      remMax.value = String(fits);
+      remWarn.textContent = fits === 0
+        ? "Cut to no reminders: it comes round again in " + spanText(gap) + ", so a reminder every " + hours +
+          " hours wouldn't come before the next one. Use fewer hours between reminders to get some."
+        : "Cut from " + want + " to " + fits + " reminder" + (fits === 1 ? "" : "s") + ": " + fits + " every " + hours +
+          " hours is all that fits before it comes round again (in " + spanText(gap) + ").";
+      remWarn.hidden = false;
+    };
+    ["repeat", "every", "reminder_max", "reminder_hours"].forEach(function (name) {
+      const el = form.elements.namedItem(name);
+      if (el) el.addEventListener("change", fitReminders);
+    });
+    form.querySelectorAll("input[name=weekday]").forEach(function (c) { c.addEventListener("change", fitReminders); });
+    fitReminders();
   }
 
   // ---- time zone ----
-  document.querySelectorAll("input[name=timezone]").forEach(function (el) {
-    if (el.value === "" || el.hasAttribute("data-detect-tz") && el.value === "UTC") {
-      try {
-        el.value = Intl.DateTimeFormat().resolvedOptions().timeZone || el.value;
-      } catch (_) { /* keep it */ }
-    }
+  // A time-zone picker offers this device's own zone with one tap when it
+  // isn't the one chosen (adding it to the list if the list lacks it).
+  let deviceZone = "";
+  try { deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) { /* unknown */ }
+  document.querySelectorAll("select[data-zone-picker]").forEach(function (sel) {
+    const box = sel.closest("label") && sel.closest("label").nextElementSibling;
+    if (!deviceZone || !box || !box.hasAttribute("data-zone-device")) return;
+    let opt = Array.prototype.find.call(sel.options, function (o) { return o.value === deviceZone; });
+    const sync = function () { box.hidden = sel.value === deviceZone; };
+    box.querySelector("[data-zone-name]").textContent = opt ? opt.textContent : deviceZone.replace(/_/g, " ");
+    box.querySelector("[data-zone-use]").addEventListener("click", function () {
+      if (!opt) {
+        const group = document.createElement("optgroup");
+        group.label = "This device";
+        opt = new Option(deviceZone.replace(/_/g, " "), deviceZone);
+        group.appendChild(opt);
+        sel.insertBefore(group, sel.firstChild);
+      }
+      sel.value = deviceZone;
+      sel.dispatchEvent(new Event("input", { bubbles: true }));
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+    });
+    sel.addEventListener("change", sync);
+    sync();
   });
 
   // ---- show/hide password ----
@@ -168,7 +243,7 @@
 
   // ---- unsaved changes ----
   // A field counts as changed when it differs from the value the page was
-  // served with (defaultValue/defaultChecked), so the time-zone autofill
+  // served with (defaultValue/defaultChecked), so the time-zone button
   // above counts too. data-dirty marks a form showing a failed save.
   const tracked = document.querySelectorAll("form[data-track-changes]");
   let leaving = false;

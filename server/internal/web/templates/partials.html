@@ -29,6 +29,8 @@
   <li>
     <time datetime="{{.At.UTC.Format "2006-01-02T15:04:05Z"}}">{{when (ptr .At) $.TZ}}</time>
     <span class="act-text"><strong>{{.Who}}</strong> {{if .Link}}<a href="{{.Link}}">{{.What}}</a>{{else}}{{.What}}{{end}}{{with .Detail}}<br><small class="hint">{{.}}</small>{{end}}</span>
+    {{with .UndoTask}}<form method="post" action="/tasks/{{.}}/undo" class="act-undo"><input type="hidden" name="back" value="{{$.Back}}">
+      <button class="ghost small" title="Take this back: the task goes back to waiting, and this comes off the log">Undo</button></form>{{end}}
   </li>
 {{end}}
 </ol>
@@ -37,3 +39,20 @@
 {{/* bookIcon is the small open-book mark for "in a task list". */}}
 {{define "editIcon"}}<svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>{{end}}
 {{define "bookIcon"}}<svg class="book-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5z"/><path d="M12 6v13.5"/></svg>{{end}}
+
+{{/* zonePicker is a time-zone picker, with the zone given chosen: every
+   zone by region, and a button (shown by app.js when it differs) to pick
+   this device's own zone. */}}
+{{define "zonePicker"}}
+<label>Time zone
+  <select name="timezone" required data-zone-picker>
+    {{range zoneGroups .}}<optgroup label="{{.Region}}">
+      {{range .Options}}<option value="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    </optgroup>{{end}}
+  </select>
+</label>
+<p class="zone-device" data-zone-device hidden>
+  <button type="button" class="ghost small" data-zone-use>Use this device's time zone</button>
+  <span class="hint" data-zone-name></span>
+</p>
+{{end}}

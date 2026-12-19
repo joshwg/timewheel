@@ -8,6 +8,7 @@ import type { Api, Me, Repeat, TaskDetail, TaskInput } from '../api';
 import { deviceTimeZone, fromParts, isoDate, prettyDate } from '../format';
 import { loadNewTaskPrefs, type NewTaskPrefs, saveNewTaskPrefs } from '../storage';
 import { fold } from '../filters';
+import { cutNote, gapHours, maxReminders } from '../reminders';
 import { useTheme } from '../theme';
 import { TimeSelect } from '../TimeSelect';
 import { Button, Card, Chip, ErrorText, Field, Header, Hint, Label } from '../ui';
@@ -95,6 +96,24 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  // The follow-ups must fit before the task comes round again (see
+  // reminders.ts): a count that doesn't is cut down, with a note saying so.
+  // The note stays until the schedule or reminders change again.
+  const [cut, setCut] = useState<{ note: string; key: string } | null>(null);
+  const gap = gapHours(form);
+  const hours = form.reminder_interval_hours;
+  const fits = maxReminders(gap, hours);
+  const fitKey = `${gap}/${hours}/${fits}`;
+  useEffect(() => {
+    if (form.reminder_max > fits) {
+      setCut({ note: cutNote(form.reminder_max, fits, hours, gap), key: fitKey });
+      setForm((f) => ({ ...f, reminder_max: fits }));
+    } else if (cut && (cut.key !== fitKey || form.reminder_max !== fits)) {
+      setCut(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form.reminder_max, fitKey]);
 
   // The titles of the other tasks the user sees (lower case): a title
   // already in use can't be saved (a task's own saved one may stay).
@@ -309,6 +328,15 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             />
             <Text style={{ color: t.fg }}>h</Text>
           </View>
+          {cut ? (
+            <Text accessibilityRole="alert" style={[styles.cut, { backgroundColor: t.dueTint, borderLeftColor: t.due, color: t.fg }]}>
+              {cut.note}
+            </Text>
+          ) : null}
+          <Hint style={{ marginBottom: 0 }}>
+            If it's still not done one interval after the last reminder, or when the next one comes round, it's marked missed and everyone it's for
+            is told.
+          </Hint>
         </Card>
 
         {me?.family ? (
@@ -348,6 +376,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
 }
 
 const styles = StyleSheet.create({
+  cut: { marginTop: 8, padding: 8, borderLeftWidth: 4, borderRadius: 6, overflow: 'hidden' },
   wrap: { padding: 14, paddingBottom: 40 },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },

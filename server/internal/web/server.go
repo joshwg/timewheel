@@ -109,6 +109,7 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /tasks/{id}", s.user(s.updateTask))
 	m.HandleFunc("POST /tasks/{id}/complete", s.user(s.completeTask))
 	m.HandleFunc("POST /tasks/{id}/skip", s.user(s.skipTask))
+	m.HandleFunc("POST /tasks/{id}/undo", s.user(s.undoTask))
 	m.HandleFunc("POST /tasks/{id}/postpone", s.user(s.postponeTask))
 	m.HandleFunc("POST /tasks/{id}/pause", s.user(s.pauseTask))
 	m.HandleFunc("POST /tasks/{id}/delete", s.user(s.deleteTask))
@@ -445,6 +446,7 @@ var messages = map[string]string{
 	"created":   "Task created.",
 	"saved":     "Saved.",
 	"completed": "Marked done. On to the next one.",
+	"undone":    "Undone: it's waiting to be done again.",
 	"skipped":   "Skipped this time.",
 	"postponed": "Put off until tomorrow.",
 	"paused":    "Paused: no notifications until you resume it.",
@@ -570,6 +572,8 @@ func timeChoices(cur string, h24 bool) []timeChoice {
 
 var funcs = template.FuncMap{
 	"asset": asset,
+	// zoneGroups lays out a time-zone picker (the "zonePicker" partial).
+	"zoneGroups": zoneGroups,
 	// relative says roughly how long until or since t: "in 3 hours", "2 days ago".
 	"relative": func(t *time.Time) string {
 		if t == nil {
@@ -627,7 +631,11 @@ var funcs = template.FuncMap{
 		return strings.Join(names, ", ")
 	},
 	// activityIn bundles activity rows with the zone to show their times in.
-	"activityIn": func(rows []activityRow, tz string) activityView { return activityView{Rows: rows, TZ: tz} },
+	// activityIn bundles activity rows with the time zone to show them in
+	// and where their Undo buttons return to ("list" or "activity").
+	"activityIn": func(rows []activityRow, tz, back string) activityView {
+		return activityView{Rows: rows, TZ: tz, Back: back}
+	},
 	// devicesAt bundles devices with where their forms post, for the devices template.
 	"devicesAt": func(ds []store.Device, base string) devicesView { return devicesView{Devices: ds, Base: base} },
 	"ptr":       func(t time.Time) *time.Time { return &t },
@@ -644,6 +652,7 @@ var funcs = template.FuncMap{
 type activityView struct {
 	Rows []activityRow
 	TZ   string
+	Back string
 }
 
 // devicesView is what the devices template gets.

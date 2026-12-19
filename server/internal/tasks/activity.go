@@ -126,6 +126,8 @@ type ActivityQuery struct {
 	Before   int64 // entries older than this id (paging)
 	// Today limits it to entries since midnight in u's time zone.
 	Today bool
+	// Search keeps only entries whose name, detail or actor contains it.
+	Search string
 	// Limit is how many to return; 0 is config.ActivityShown.
 	Limit int
 }
@@ -140,7 +142,7 @@ func (s *Service) Activity(u store.User, q ActivityQuery) ([]store.Activity, boo
 	if limit <= 0 {
 		limit = config.ActivityShown
 	}
-	f := store.ActivityFilter{Before: q.Before, Limit: limit + 1}
+	f := store.ActivityFilter{Before: q.Before, Search: strings.TrimSpace(q.Search), Limit: limit + 1}
 	if q.Today {
 		local := s.now().In(loadLocation(u.Timezone))
 		f.Since = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
@@ -171,6 +173,27 @@ func (s *Service) Activity(u store.User, q ActivityQuery) ([]store.Activity, boo
 		list = list[:limit]
 	}
 	return list, more, nil
+}
+
+// DoneToday returns the tasks u may see that someone marked done since
+// midnight in u's time zone.
+func (s *Service) DoneToday(u store.User) (map[int64]bool, error) {
+	list, err := s.Store.ListActivity(store.ActivityFilter{
+		Viewer: &u,
+		Types:  []string{store.SubjectTask},
+		Since:  s.startOfToday(u),
+		Limit:  config.ActivityKeepPerFamily,
+	})
+	if err != nil {
+		return nil, err
+	}
+	done := map[int64]bool{}
+	for _, a := range list {
+		if a.Kind == store.EventCompleted {
+			done[a.SubjectID] = true
+		}
+	}
+	return done, nil
 }
 
 // ---- wording ----

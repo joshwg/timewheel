@@ -10,10 +10,7 @@
     <label>Email <input name="email" type="email" value="{{$p.Email}}" maxlength="254" autocomplete="email"></label>
     <label>Mobile phone <small class="hint">(for text reminders, coming later)</small>
       <input name="phone" type="tel" value="{{$p.Phone}}" autocomplete="tel" placeholder="+1 555 123 4567"></label>
-    <label>Time zone
-      <input name="timezone" list="zones" value="{{$p.Timezone}}" required autocomplete="off" data-detect-tz>
-      <datalist id="zones">{{range .Data.Timezones}}<option value="{{.}}">{{end}}</datalist>
-    </label>
+    {{template "zonePicker" $p.Timezone}}
     <label class="inline"><input type="checkbox" name="notify_push" value="1"{{if $p.NotifyPush}} checked{{end}}> Push notifications to my phones</label>
     <label class="inline"><input type="checkbox" name="notify_email" value="1"{{if $p.NotifyEmail}} checked{{end}}> Email reminders</label>
     <label class="inline"><input type="checkbox" name="clock24" value="1"{{if $p.Clock24}} checked{{end}}> 24-hour clock <small class="hint">(18:30 rather than 6:30 PM)</small></label>

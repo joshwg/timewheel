@@ -100,6 +100,39 @@ type Rule struct {
 	Start Date
 }
 
+// ShortestGapHours is the least time between two of r's occurrences, in
+// whole hours on the calendar (a day is 24, whatever daylight saving
+// does): every N days is 24N; weekly, the closest two chosen weekdays (or
+// a week apart for one); monthly 28 days a month, the shortest; yearly
+// 365 days a year. ok is false for a one-time rule, which doesn't repeat.
+func (r Rule) ShortestGapHours() (hours int, ok bool) {
+	every := max(r.Every, 1)
+	switch r.Repeat {
+	case Daily:
+		return 24 * every, true
+	case Weekly:
+		var days []int
+		for d := range 7 {
+			if r.Weekdays&(1<<d) != 0 {
+				days = append(days, d)
+			}
+		}
+		if len(days) == 0 {
+			return 24 * 7 * every, true
+		}
+		gap := 7*every - (days[len(days)-1] - days[0]) // the last chosen day round to the first
+		for i := 1; i < len(days); i++ {
+			gap = min(gap, days[i]-days[i-1])
+		}
+		return 24 * gap, true
+	case Monthly:
+		return 24 * 28 * every, true
+	case Yearly:
+		return 24 * 365 * every, true
+	}
+	return 0, false
+}
+
 // Validate returns why r can't be used, or nil.
 func (r Rule) Validate(maxEvery int) error {
 	if r.Start.IsZero() {

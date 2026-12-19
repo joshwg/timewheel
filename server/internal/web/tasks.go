@@ -27,7 +27,9 @@ type homeData struct {
 	// remembered in a cookie); PausedHidden is how many it left out.
 	HidePaused   bool
 	PausedHidden int
-	Due          []store.Task // announced or overdue
+	Due          []store.Task   // announced or overdue
+	DoneToday    []store.Task   // marked done today and not due again yet (also listed below)
+	Undo         map[int64]bool // DoneToday tasks whose done can be undone
 	Upcoming     []store.Task
 	Inactive     []store.Task // paused or finished
 	F            tasks.Filter // the search, filters and sort order
@@ -140,7 +142,12 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		s.serverError(w, err)
 		return
 	}
-	d.Today, d.TodayMore = activityRows(today), more
+	undoEntries, err := s.cfg.Tasks.UndoableEntries(u, today)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	d.Today, d.TodayMore = activityRows(today, undoEntries), more
 	ids := make([]int64, len(list))
 	for i, t := range list {
 		ids[i] = t.ID
@@ -160,15 +167,43 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		v.Set("all", "1")
 		d.AllURL = homeLink(v)
 	}
+	doneToday, err := s.cfg.Tasks.DoneToday(u)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	// Tasks done today are struck through under today's activities
+	// whatever the timeframe, and listed under Upcoming too when their next
+	// time falls in it.
+	var done []int64
+	anyTime := f
+	anyTime.Frame = ""
+	everyFrame, _ := tasks.Search(u, list, anyTime, d.InBooks, now)
+	for _, t := range everyFrame {
+		if st := tasks.Status(t, now); doneToday[t.ID] && st != "due" && st != "overdue" {
+			d.DoneToday = append(d.DoneToday, t)
+			done = append(done, t.ID)
+		}
+	}
 	for _, t := range shown {
-		switch tasks.Status(t, now) {
-		case "due", "overdue":
+		st := tasks.Status(t, now)
+		switch {
+		case st == "due" || st == "overdue":
 			d.Due = append(d.Due, t)
-		case "upcoming":
+		case st == "upcoming":
 			d.Upcoming = append(d.Upcoming, t)
 		default:
 			d.Inactive = append(d.Inactive, t)
 		}
+	}
+	undo, err := s.cfg.Tasks.Undoable(u, done)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	d.Undo = map[int64]bool{}
+	for id := range undo {
+		d.Undo[id] = true
 	}
 	s.render(w, r, status, "home", page{Title: "Tasks", Err: errMsg, Data: d})
 }
@@ -288,11 +323,10 @@ func (s *Server) renderTask(w http.ResponseWriter, r *http.Request, status int, 
 // ---- the task form ----
 
 type formData struct {
-	ID        int64 // 0 for a new task
-	In        tasks.Input
-	Members   []store.User // the family, for "assign to"
-	InFamily  bool
-	Timezones []string
+	ID       int64 // 0 for a new task
+	In       tasks.Input
+	Members  []store.User // the family, for "assign to"
+	InFamily bool
 	// OwnerOnly is set when editing someone else's shared task: it can't be
 	// made private.
 	OwnerOnly bool
@@ -309,7 +343,7 @@ func (s *Server) renderForm(w http.ResponseWriter, r *http.Request, status int, 
 	if d.For != nil {
 		u = *d.For // their family and its members
 	}
-	d.InFamily, d.Timezones = u.FamilyID != nil, Timezones
+	d.InFamily = u.FamilyID != nil
 	if u.FamilyID != nil {
 		var err error
 		if d.Members, err = s.cfg.Store.FamilyMembers(*u.FamilyID); err != nil {
@@ -493,8 +527,11 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 // back is where an action returns to: the page it was posted from (the
 // list or the task), as the form's "back" field says.
 func back(r *http.Request, id int64) string {
-	if r.PostFormValue("back") == "list" {
+	switch r.PostFormValue("back") {
+	case "list":
 		return "/"
+	case "activity":
+		return "/activity"
 	}
 	return fmt.Sprintf("/tasks/%d", id)
 }
@@ -510,7 +547,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, msg string, fn func
 	switch {
 	case err == nil:
 		redirect(w, r, back(r, t.ID), msg)
-	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrForbidden), errors.Is(err, store.ErrConflict), errors.As(err, &inv):
+	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrCantUndo), errors.Is(err, tasks.ErrForbidden), errors.Is(err, store.ErrConflict), errors.As(err, &inv):
 		s.taskProblem(w, r, t.ID, http.StatusConflict, err.Error())
 	default:
 		s.serverError(w, err)
@@ -551,6 +588,13 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
 func (s *Server) skipTask(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "skipped", func(u store.User, id int64) error {
 		return s.cfg.Tasks.Skip(u, id, r.PostFormValue("note"))
+	})
+}
+
+// undoTask takes back today's done or skipped (see tasks.Service.Undo).
+func (s *Server) undoTask(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "undone", func(u store.User, id int64) error {
+		return s.cfg.Tasks.Undo(u, id)
 	})
 }
 

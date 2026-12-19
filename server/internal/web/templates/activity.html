@@ -15,13 +15,23 @@
   {{end}}
 </div>
 <p class="hint">What has happened in {{if $d.All}}every family{{else if $d.FamilyID}}this family{{else if $d.User}}this person's tasks, task lists and devices{{else}}your family{{end}}: tasks made, changed, done and deleted, the reminders sent, task lists and devices. Other people's private tasks and devices aren't shown.</p>
+<form method="get" action="/activity" class="search" role="search">
+  <div class="row">
+    <input type="search" name="q" value="{{$d.Q}}" placeholder="Task, list, person or detail contains…" aria-label="Search activity" autocomplete="off">
+    {{with $d.Type}}<input type="hidden" name="type" value="{{.}}">{{end}}
+    {{with $d.FamilyID}}<input type="hidden" name="family" value="{{.}}">{{else}}{{if $d.All}}<input type="hidden" name="family" value="all">{{end}}{{end}}
+    {{with $d.User}}<input type="hidden" name="user" value="{{.ID}}">{{end}}
+    <button class="ghost">Search</button>
+    {{if $d.Q}}<a href="/activity{{with $d.Type}}?type={{.}}{{end}}">Clear</a>{{end}}
+  </div>
+</form>
 <nav class="frames activity-types" aria-label="Kind of activity">
   {{range $d.Types}}<a class="frame" href="{{.URL}}"{{if .On}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}
 </nav>
 <div data-live="activity">
 {{if $d.Rows}}
-{{template "activity" (activityIn $d.Rows .User.Timezone)}}
+{{template "activity" (activityIn $d.Rows .User.Timezone "activity")}}
 {{with $d.OlderURL}}<p><a class="button ghost" href="{{.}}">Older</a></p>{{end}}
-{{else}}<p class="hint">Nothing yet.</p>{{end}}
+{{else if $d.Q}}<p class="hint">No activity matches “{{$d.Q}}”.</p>{{else}}<p class="hint">Nothing yet.</p>{{end}}
 </div>
 {{end}}

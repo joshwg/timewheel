@@ -134,8 +134,8 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("early reminder %v", got)
 	}
 	f.advance(30 * time.Minute) // 10:00: first reminder
-	f.advance(time.Hour)        // 11:00: second reminder
-	f.advance(time.Hour)        // 12:00: limit reached
+	f.advance(time.Hour)        // 11:00: second reminder, the last
+	f.advance(30 * time.Minute) // 11:30: still due (missed only at 12:00)
 	if got := f.rec.take(); len(got) != 2 || got[0] != "ann: Reminder: Feed fish" {
 		t.Fatalf("reminders sent %v, want 2", got)
 	}
@@ -163,12 +163,67 @@ func TestMissedWhenNextComesRound(t *testing.T) {
 	f.advance(time.Hour) // 09:00 announced
 	f.rec.take()
 	f.advance(24 * time.Hour) // next day 09:00: yesterday's missed, today's announced
-	if got := f.rec.take(); len(got) != 1 {
-		t.Fatalf("sent %v, want today's announcement", got)
+	if got := f.rec.take(); len(got) != 2 || got[0] != "ann: Missed: Pills" || got[1] != "ann: Pills" {
+		t.Fatalf("sent %v, want the missed notice then today's announcement", got)
 	}
 	evs, _ := f.st.Events(id, 10)
 	if evs[0].Kind != store.EventNotified || evs[1].Kind != store.EventMissed {
 		t.Fatalf("history %v, %v", evs[0].Kind, evs[1].Kind)
+	}
+}
+
+// TestMissedWhenRemindersRunOut: a weekly task with two daily follow-ups is
+// missed a day after the last one, everyone is told, and it moves on to
+// next week.
+func TestMissedWhenRemindersRunOut(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.svc.Create(f.ann, Input{Title: "Bins", Repeat: "weekly", Weekdays: []int{2}, Time: "09:00",
+		ReminderMax: 2, ReminderHrs: 24}) // Tuesdays
+	f.advance(time.Hour)      // Tue 09:00: announced
+	f.advance(24 * time.Hour) // Wed: first follow-up
+	f.advance(24 * time.Hour) // Thu: second, the last
+	if got := f.rec.take(); len(got) != 3 {
+		t.Fatalf("sent %v, want the announcement and two follow-ups", got)
+	}
+	f.advance(23 * time.Hour) // Fri 08:00: not yet
+	if got := f.rec.take(); len(got) != 0 {
+		t.Fatalf("sent %v early", got)
+	}
+	f.advance(time.Hour) // Fri 09:00: reminders ran out
+	if got := f.rec.take(); len(got) != 1 || got[0] != "ann: Missed: Bins" {
+		t.Fatalf("sent %v, want the missed notice", got)
+	}
+	if b := f.rec.body["ann"]; !strings.Contains(b, "Not done (was due Tue Dec 8") || !strings.Contains(b, "Next: Tue Dec 15") {
+		t.Fatalf("missed notice %q", b)
+	}
+	tk := f.task(id)
+	if Status(tk, f.clock) != "upcoming" || tk.State.DueAt.Day() != 15 {
+		t.Fatalf("after missed: %s %+v", Status(tk, f.clock), tk.State)
+	}
+	evs, _ := f.st.Events(id, 1)
+	if evs[0].Kind != store.EventMissed {
+		t.Fatalf("history %v", evs[0].Kind)
+	}
+	f.advance(24 * time.Hour) // nothing more until next Tuesday
+	if got := f.rec.take(); len(got) != 0 {
+		t.Fatalf("sent %v after missed", got)
+	}
+}
+
+// TestOneTimeMissedFinishes: a one-time task whose reminders run out is
+// missed and finished.
+func TestOneTimeMissedFinishes(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.svc.Create(f.ann, Input{Title: "Call vet", Repeat: "once", Start: "2026-12-08", Time: "09:00",
+		ReminderMax: 1, ReminderHrs: 2})
+	f.advance(time.Hour)     // 09:00 announced
+	f.advance(2 * time.Hour) // 11:00 follow-up
+	f.advance(2 * time.Hour) // 13:00 missed
+	if got := f.rec.take(); len(got) != 3 || got[2] != "ann: Missed: Call vet" {
+		t.Fatalf("sent %v", got)
+	}
+	if s := Status(f.task(id), f.clock); s != "finished" {
+		t.Fatalf("status %q, want finished", s)
 	}
 }
 

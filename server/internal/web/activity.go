@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"timewheel/internal/store"
@@ -15,12 +16,21 @@ import (
 type activityRow struct {
 	At time.Time
 	tasks.ActivityLine
+	// UndoTask is the task whose done or skipped this entry is, when it
+	// can still be undone; else 0.
+	UndoTask int64
 }
 
-func activityRows(list []store.Activity) []activityRow {
+// activityRows words list's entries; undo says which can be undone (see
+// tasks.Service.UndoableEntries).
+func activityRows(list []store.Activity, undo map[int64]bool) []activityRow {
 	out := make([]activityRow, 0, len(list))
 	for _, a := range list {
-		out = append(out, activityRow{At: a.At, ActivityLine: tasks.DescribeActivity(a)})
+		row := activityRow{At: a.At, ActivityLine: tasks.DescribeActivity(a)}
+		if undo[a.ID] {
+			row.UndoTask = a.SubjectID
+		}
+		out = append(out, row)
 	}
 	return out
 }
@@ -36,6 +46,7 @@ type activityData struct {
 	All      bool
 	User     *store.User
 	Type     string
+	Q        string // the search
 }
 
 func (s *Server) activityPage(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +57,7 @@ func (s *Server) activityPage(w http.ResponseWriter, r *http.Request) {
 		return n
 	}
 	q := tasks.ActivityQuery{Type: in.Get("type"), FamilyID: num("family"), UserID: num("user"),
-		All: in.Get("family") == "all", Before: num("before")}
+		All: in.Get("family") == "all", Before: num("before"), Search: strings.TrimSpace(in.Get("q"))}
 	list, more, err := s.cfg.Tasks.Activity(u, q)
 	if errors.Is(err, tasks.ErrAdminOnly) {
 		http.Error(w, err.Error(), http.StatusForbidden)
@@ -55,7 +66,12 @@ func (s *Server) activityPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	d := activityData{Rows: activityRows(list), IsAdmin: u.IsAdmin, FamilyID: q.FamilyID, All: q.All, Type: q.Type}
+	undo, err := s.cfg.Tasks.UndoableEntries(u, list)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	d := activityData{Rows: activityRows(list, undo), IsAdmin: u.IsAdmin, FamilyID: q.FamilyID, All: q.All, Type: q.Type, Q: q.Search}
 	if q.UserID != 0 {
 		who, err := s.cfg.Store.User(q.UserID)
 		if err == nil {
@@ -71,7 +87,7 @@ func (s *Server) activityPage(w http.ResponseWriter, r *http.Request) {
 	// Links keep the view (family, person) and change the rest.
 	link := func(typ string, before int64) string {
 		v := url.Values{}
-		for _, k := range []string{"family", "user"} {
+		for _, k := range []string{"family", "user", "q"} {
 			if x := in.Get(k); x != "" {
 				v.Set(k, x)
 			}
