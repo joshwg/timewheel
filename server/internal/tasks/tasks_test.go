@@ -210,20 +210,35 @@ func TestMissedWhenRemindersRunOut(t *testing.T) {
 	}
 }
 
-// TestOneTimeMissedFinishes: a one-time task whose reminders run out is
-// missed and finished.
-func TestOneTimeMissedFinishes(t *testing.T) {
+// TestOneTimeStaysDue: a one-time task is never marked missed: it stays
+// due, after its follow-ups, until it is done.
+func TestOneTimeStaysDue(t *testing.T) {
 	f := newFixture(t)
 	id, _ := f.svc.Create(f.ann, Input{Title: "Call vet", Repeat: "once", Start: "2026-12-08", Time: "09:00",
 		ReminderMax: 1, ReminderHrs: 2})
-	f.advance(time.Hour)     // 09:00 announced
-	f.advance(2 * time.Hour) // 11:00 follow-up
-	f.advance(2 * time.Hour) // 13:00 missed
-	if got := f.rec.take(); len(got) != 3 || got[2] != "ann: Missed: Call vet" {
+	f.advance(time.Hour)      // 09:00 announced
+	f.advance(2 * time.Hour)  // 11:00 follow-up
+	f.advance(48 * time.Hour) // days later
+	if got := f.rec.take(); len(got) != 2 {
 		t.Fatalf("sent %v", got)
 	}
-	if s := Status(f.task(id), f.clock); s != "finished" {
-		t.Fatalf("status %q, want finished", s)
+	if s := Status(f.task(id), f.clock); s != "due" {
+		t.Fatalf("status %q, want due", s)
+	}
+}
+
+// TestNoFollowUpsStaysDueUntilNext: with no follow-ups, an occurrence
+// stays due until the next one comes round.
+func TestNoFollowUpsStaysDueUntilNext(t *testing.T) {
+	f := newFixture(t)
+	id, _ := f.svc.Create(f.ann, Input{Title: "Rent", Repeat: "monthly", MonthDay: 8, Time: "09:00"})
+	f.advance(time.Hour)           // Dec 8 announced
+	f.advance(10 * 24 * time.Hour) // Dec 18
+	if got := f.rec.take(); len(got) != 1 {
+		t.Fatalf("sent %v", got)
+	}
+	if tk := f.task(id); Status(tk, f.clock) != "due" || tk.State.DueAt.Day() != 8 {
+		t.Fatalf("%s %+v", Status(tk, f.clock), tk.State)
 	}
 }
 

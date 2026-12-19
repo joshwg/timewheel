@@ -509,9 +509,16 @@ func (s *Service) lastAnswer(u store.User, id int64) (store.Event, store.TaskSta
 		return store.Event{}, store.TaskState{}, false, nil
 	}
 	// The occurrence comes back as it was: announced, with the follow-ups
-	// already sent, so the reminder loop carries on rather than starting over.
+	// already sent, so the reminder loop carries on rather than starting
+	// over. An edit, postpone or resume restarted it: what came before
+	// doesn't count.
 	prev := store.TaskState{DueAt: e.DueAt}
+scan:
 	for _, x := range evs[1:] {
+		switch x.Kind {
+		case store.EventEdited, store.EventPostponed, store.EventResumed, store.EventCreated:
+			break scan
+		}
 		if x.DueAt == nil || !x.DueAt.Equal(*e.DueAt) {
 			continue
 		}
@@ -534,12 +541,18 @@ func (s *Service) lastAnswer(u store.User, id int64) (store.Event, store.TaskSta
 	}
 	if prev.NotifiedAt == nil {
 		prev.LastNotifiedAt, prev.RemindersSent = nil, 0
+		// Due already but not announced since its restart: the undo
+		// notice announces it, so it isn't announced again.
+		if now := s.now(); !e.DueAt.After(now) {
+			prev.NotifiedAt, prev.LastNotifiedAt = &now, &now
+		}
 	}
 	return e, prev, true, nil
 }
 
 // Undo takes back today's done or skipped on a task (see lastAnswer): the
-// occurrence is due again, and the done or skipped is gone from the
+// occurrence is due again, held from being marked missed until the end of
+// today (in u's time zone), and the done or skipped is gone from the
 // task's history and the activity log.
 func (s *Service) Undo(u store.User, id int64) error {
 	for range 3 { // retry if the reminder loop changes it meanwhile
@@ -555,6 +568,10 @@ func (s *Service) Undo(u store.User, id int64) error {
 			return ErrCantUndo
 		}
 		prev.Paused = t.State.Paused
+		// It isn't marked missed before the end of today, even if its
+		// reminders have run out or the next occurrence has come round.
+		hold := s.startOfToday(u).AddDate(0, 0, 1)
+		prev.HoldUntil = &hold
 		err = s.Store.UndoAnswer(e, t.State, prev, s.now())
 		if err == nil {
 			what := "took back marking the task " + quote(t.Title) + " done"
@@ -744,7 +761,10 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	// Occurrences whose successor has already come round are missed (if
 	// announced) or passed over (if the server was down); jump to the
 	// latest one that is due.
-	if next, ok := t.Rule.Next(*st.DueAt, loc); ok && !next.After(now) {
+	// An undone occurrence is held until the end of that day: neither
+	// rule applies before then.
+	held := st.HoldUntil != nil && now.Before(*st.HoldUntil)
+	if next, ok := t.Rule.Next(*st.DueAt, loc); ok && !held && !next.After(now) {
 		if st.NotifiedAt != nil {
 			events = append(events, store.Event{Kind: store.EventMissed, DueAt: st.DueAt, At: now})
 			m := *st.DueAt
@@ -759,10 +779,12 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 			due = n
 		}
 		st = store.TaskState{DueAt: &due}
-	} else if st.NotifiedAt != nil && st.RemindersSent >= t.ReminderMax &&
+	} else if !held && t.ReminderMax > 0 && t.Rule.Repeat != schedule.Once &&
+		st.NotifiedAt != nil && st.RemindersSent >= t.ReminderMax &&
 		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalHours)*time.Hour)) {
-		// Its reminders have run out: missed, and on to the next occurrence
-		// (none for a one-time task, which is then finished).
+		// Its follow-ups have run out: missed, and on to the next
+		// occurrence. A task with no follow-ups stays due until the next
+		// occurrence comes round, and a one-time task until it is done.
 		events = append(events, store.Event{Kind: store.EventMissed, DueAt: st.DueAt, At: now})
 		m := *st.DueAt
 		missed = &m
@@ -788,6 +810,12 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 	if kind == "" && len(events) == 0 {
 		return nil
 	}
+	// The announcement is saved with the new state, before sending, so
+	// nothing (an Undo) can come between them; how the sending went is
+	// noted on it afterwards.
+	if kind != "" {
+		events = append(events, store.Event{Kind: kind, DueAt: st.DueAt, Note: "sending…", At: now})
+	}
 	if err := s.Store.SetTaskState(t.ID, t.State, st, now, events...); err != nil {
 		return err
 	}
@@ -798,7 +826,7 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 		return nil
 	}
 	note := s.announce(ctx, t, *st.DueAt, kind == store.EventReminded, st.RemindersSent)
-	return s.Store.AddEvent(store.Event{TaskID: t.ID, Kind: kind, DueAt: st.DueAt, Note: note, At: now})
+	return s.Store.NoteEvent(t.ID, kind, now, note)
 }
 
 // announceMissed tells t's recipients that the occurrence due at due went

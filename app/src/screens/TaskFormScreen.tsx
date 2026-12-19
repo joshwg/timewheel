@@ -99,21 +99,20 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
 
   // The follow-ups must fit before the task comes round again (see
   // reminders.ts): a count that doesn't is cut down, with a note saying so.
-  // The note stays until the schedule or reminders change again.
-  const [cut, setCut] = useState<{ note: string; key: string } | null>(null);
+  // wanted is the count the user asked for: it comes back when the schedule
+  // changes so that it fits again. Nothing is cut while the repeat or hours
+  // field is empty mid-typing.
+  const [wanted, setWanted] = useState(form.reminder_max);
   const gap = gapHours(form);
   const hours = form.reminder_interval_hours;
   const fits = maxReminders(gap, hours);
-  const fitKey = `${gap}/${hours}/${fits}`;
+  const ready = (form.repeat === 'once' || form.every >= 1) && hours >= 1;
+  const cutText = ready && wanted > fits ? cutNote(wanted, fits, hours, gap) : '';
   useEffect(() => {
-    if (form.reminder_max > fits) {
-      setCut({ note: cutNote(form.reminder_max, fits, hours, gap), key: fitKey });
-      setForm((f) => ({ ...f, reminder_max: fits }));
-    } else if (cut && (cut.key !== fitKey || form.reminder_max !== fits)) {
-      setCut(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form.reminder_max, fitKey]);
+    if (!ready) return;
+    const count = Math.min(wanted, fits);
+    setForm((f) => (f.reminder_max === count ? f : { ...f, reminder_max: count }));
+  }, [wanted, fits, ready]);
 
   // The titles of the other tasks the user sees (lower case): a title
   // already in use can't be saved (a task's own saved one may stay).
@@ -132,6 +131,21 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   }, [api, editing]);
   const titleKey = fold(form.title);
   const clash = titleKey !== '' && titleKey !== fold(editing?.task.title ?? '') && taken.has(titleKey);
+  // Save waits until the form is valid; problem says what's missing (the
+  // server checks everything again).
+  const problem = clash
+    ? 'Another task already has this title.'
+    : !form.title.trim()
+      ? 'Give it a title.'
+      : form.repeat !== 'once' && !(form.every >= 1)
+        ? 'Repeat every must be at least 1.'
+        : form.repeat === 'weekly' && !(form.weekdays ?? []).length
+          ? 'Choose at least one day of the week.'
+          : !form.timezone.trim()
+            ? 'Choose a time zone.'
+            : !(form.reminder_interval_hours >= 1)
+              ? 'Hours between reminders must be at least 1.'
+              : '';
 
   // A new task starts from the schedule, reminder and paused settings last
   // used on this phone, and remembers them as they change.
@@ -142,7 +156,11 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
     let live = true;
     loadNewTaskPrefs(username).then((p) => {
       if (!live) return;
-      if (p) setForm((f) => withPrefs(f, p));
+      if (p) {
+        const f = withPrefs(form, p);
+        setForm((cur) => withPrefs(cur, p));
+        setWanted(f.reminder_max);
+      }
       restored.current = true;
     });
     return () => {
@@ -312,7 +330,11 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             <Field
               label=""
               value={String(form.reminder_max)}
-              onChangeText={(v) => set('reminder_max', Math.min(10, num(v)))}
+              onChangeText={(v) => {
+                const n = Math.min(10, num(v));
+                setWanted(n);
+                set('reminder_max', n);
+              }}
               keyboardType="number-pad"
               maxLength={2}
               style={styles.small}
@@ -328,14 +350,14 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
             />
             <Text style={{ color: t.fg }}>h</Text>
           </View>
-          {cut ? (
+          {cutText ? (
             <Text accessibilityRole="alert" style={[styles.cut, { backgroundColor: t.dueTint, borderLeftColor: t.due, color: t.fg }]}>
-              {cut.note}
+              {cutText}
             </Text>
           ) : null}
           <Hint style={{ marginBottom: 0 }}>
             If it's still not done one interval after the last reminder, or when the next one comes round, it's marked missed and everyone it's for
-            is told.
+            is told. With no reminders it stays due until the next one comes round; a one-time task stays due until it's done.
           </Hint>
         </Card>
 
@@ -368,7 +390,8 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
           <Text style={{ color: t.fg, flex: 1 }}>Paused (no notifications)</Text>
           <Switch value={form.paused} onValueChange={(v) => set('paused', v)} trackColor={{ true: t.accent }} />
         </View>
-        <Button title={editing ? 'Save' : 'Create task'} onPress={save} busy={busy} disabled={clash} />
+        <Button title={editing ? 'Save' : 'Create task'} onPress={save} busy={busy} disabled={problem !== ''} />
+        {problem && !clash ? <Hint style={{ marginTop: 8, color: t.due }}>{problem}</Hint> : null}
         {editing ? <Hint style={{ marginTop: 8 }}>Saving restarts the current occurrence from the new schedule.</Hint> : null}
       </ScrollView>
     </KeyboardAvoidingView>

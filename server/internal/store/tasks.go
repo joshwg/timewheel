@@ -51,6 +51,9 @@ type TaskState struct {
 	// RemindersSent counts the follow-ups sent for the current occurrence.
 	RemindersSent  int
 	LastNotifiedAt *time.Time
+	// HoldUntil, set by an Undo, keeps the current occurrence from being
+	// marked missed before then (the end of that day).
+	HoldUntil *time.Time
 }
 
 // Pending reports whether the current occurrence has been announced and is
@@ -67,13 +70,14 @@ func sameTime(a, b *time.Time) bool {
 // Equal reports whether two states are the same as stored.
 func (st TaskState) Equal(o TaskState) bool {
 	return st.Paused == o.Paused && st.RemindersSent == o.RemindersSent &&
-		sameTime(st.DueAt, o.DueAt) && sameTime(st.NotifiedAt, o.NotifiedAt) && sameTime(st.LastNotifiedAt, o.LastNotifiedAt)
+		sameTime(st.DueAt, o.DueAt) && sameTime(st.NotifiedAt, o.NotifiedAt) && sameTime(st.LastNotifiedAt, o.LastNotifiedAt) &&
+		sameTime(st.HoldUntil, o.HoldUntil)
 }
 
 const taskCols = `t.id, t.owner_id, t.family_id, t.assignee_id, t.title, t.notes,
 	t.repeat, t.every, t.weekdays, t.month_day, t.month, t.time_of_day, t.start_date, t.timezone,
 	t.reminder_max, t.reminder_interval_hours, t.paused, t.due_at, t.notified_at, t.reminders_sent, t.last_notified_at,
-	t.created_at, t.updated_at,
+	t.hold_until, t.created_at, t.updated_at,
 	COALESCE(NULLIF(o.display_name, ''), o.username), COALESCE(NULLIF(a.display_name, ''), a.username, ''), COALESCE(f.name, '')`
 
 const taskFrom = ` FROM tasks t JOIN users o ON o.id = t.owner_id
@@ -81,13 +85,13 @@ const taskFrom = ` FROM tasks t JOIN users o ON o.id = t.owner_id
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
-	var family, assignee, due, notified, last sql.NullInt64
+	var family, assignee, due, notified, last, hold sql.NullInt64
 	var repeat, start string
 	var month, created, updated int64
 	err := row.Scan(&t.ID, &t.OwnerID, &family, &assignee, &t.Title, &t.Notes,
 		&repeat, &t.Rule.Every, &t.Rule.Weekdays, &t.Rule.MonthDay, &month, &t.Rule.TimeOfDay, &start, &t.Timezone,
 		&t.ReminderMax, &t.ReminderIntervalHours, &t.State.Paused, &due, &notified, &t.State.RemindersSent, &last,
-		&created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
+		&hold, &created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
 	if err != nil {
 		return Task{}, notFound(err)
 	}
@@ -97,6 +101,7 @@ func scanTask(row scanner) (Task, error) {
 		return Task{}, err
 	}
 	t.State.DueAt, t.State.NotifiedAt, t.State.LastNotifiedAt = fromNull(due), fromNull(notified), fromNull(last)
+	t.State.HoldUntil = fromNull(hold)
 	t.CreatedAt, t.UpdatedAt = fromMS(created), fromMS(updated)
 	return t, nil
 }
@@ -215,11 +220,11 @@ func (s *Store) UpdateTask(t Task, by int64, now time.Time) error {
 		err := affected(tx.Exec(`UPDATE tasks SET family_id = ?, assignee_id = ?, title = ?, notes = ?, repeat = ?, every = ?,
 			weekdays = ?, month_day = ?, month = ?, time_of_day = ?, start_date = ?, timezone = ?, reminder_max = ?,
 			reminder_interval_hours = ?, paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
-			updated_at = ? WHERE id = ?`,
+			hold_until = ?, updated_at = ? WHERE id = ?`,
 			idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
 			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
 			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), msPtr(t.State.NotifiedAt),
-			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), ms(now), t.ID))
+			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), msPtr(t.State.HoldUntil), ms(now), t.ID))
 		if err != nil {
 			return err
 		}
@@ -238,9 +243,7 @@ func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events
 		if !t.State.Equal(old) {
 			return ErrConflict
 		}
-		if _, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
-			updated_at = ? WHERE id = ?`, new.Paused, msPtr(new.DueAt), msPtr(new.NotifiedAt), new.RemindersSent,
-			msPtr(new.LastNotifiedAt), ms(now), id); err != nil {
+		if err := writeState(tx, id, new, now); err != nil {
 			return err
 		}
 		for _, e := range events {
@@ -251,6 +254,14 @@ func (s *Store) SetTaskState(id int64, old, new TaskState, now time.Time, events
 		}
 		return nil
 	})
+}
+
+// writeState saves a task's state inside a transaction.
+func writeState(tx *sql.Tx, id int64, st TaskState, now time.Time) error {
+	_, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
+		hold_until = ?, updated_at = ? WHERE id = ?`, st.Paused, msPtr(st.DueAt), msPtr(st.NotifiedAt), st.RemindersSent,
+		msPtr(st.LastNotifiedAt), msPtr(st.HoldUntil), ms(now), id)
+	return err
 }
 
 // UndoAnswer takes back event e (a task's done or skipped): it puts the
@@ -266,18 +277,67 @@ func (s *Store) UndoAnswer(e Event, old, prev TaskState, now time.Time) error {
 		if !t.State.Equal(old) {
 			return ErrConflict
 		}
-		if _, err := tx.Exec(`UPDATE tasks SET paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
-			updated_at = ? WHERE id = ?`, prev.Paused, msPtr(prev.DueAt), msPtr(prev.NotifiedAt), prev.RemindersSent,
-			msPtr(prev.LastNotifiedAt), ms(now), e.TaskID); err != nil {
+		// e must still be the task's latest event: the reminder loop may
+		// have announced the next occurrence meanwhile.
+		var newest int64
+		if err := tx.QueryRow(`SELECT id FROM task_events WHERE task_id = ? ORDER BY at DESC, id DESC LIMIT 1`,
+			e.TaskID).Scan(&newest); err != nil {
+			return err
+		}
+		if newest != e.ID {
+			return ErrConflict
+		}
+		if err := writeState(tx, e.TaskID, prev, now); err != nil {
 			return err
 		}
 		if err := affected(tx.Exec("DELETE FROM task_events WHERE id = ? AND task_id = ?", e.ID, e.TaskID)); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM activity WHERE id = (SELECT id FROM activity
-			WHERE subject_type = 'task' AND subject_id = ? AND kind = ? AND at = ? ORDER BY id DESC LIMIT 1)`,
-			e.TaskID, e.Kind, ms(e.At))
-		return err
+		var a Activity
+		var family, owner sql.NullInt64
+		err = tx.QueryRow(`SELECT id, family_id, owner_id, private FROM activity
+			WHERE subject_type = 'task' AND subject_id = ? AND kind = ? AND at = ? ORDER BY id DESC LIMIT 1`,
+			e.TaskID, e.Kind, ms(e.At)).Scan(&a.ID, &family, &owner, &a.Private)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // already pruned from the log
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM activity WHERE id = ?", a.ID); err != nil {
+			return err
+		}
+		a.FamilyID, a.OwnerID = idFromNull(family), idFromNull(owner)
+		s.noteTouched(a)
+		return nil
+	})
+}
+
+// NoteEvent sets the note of task taskID's event of this kind at at, in
+// its history and its activity entry: the reminder loop saves an
+// announcement before sending it, then notes how the sending went.
+func (s *Store) NoteEvent(taskID int64, kind string, at time.Time, note string) error {
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec("UPDATE task_events SET note = ? WHERE task_id = ? AND kind = ? AND at = ?",
+			note, taskID, kind, ms(at)); err != nil {
+			return err
+		}
+		rows, err := tx.Query(`UPDATE activity SET detail = ? WHERE subject_type = 'task' AND subject_id = ? AND kind = ? AND at = ?
+			RETURNING id, family_id, owner_id, private`, note, taskID, kind, ms(at))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a Activity
+			var family, owner sql.NullInt64
+			if err := rows.Scan(&a.ID, &family, &owner, &a.Private); err != nil {
+				return err
+			}
+			a.FamilyID, a.OwnerID = idFromNull(family), idFromNull(owner)
+			s.noteTouched(a)
+		}
+		return rows.Err()
 	})
 }
 

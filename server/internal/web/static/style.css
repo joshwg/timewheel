@@ -269,7 +269,10 @@ li.task.dragging { opacity: 0.5; }
 
 /* A book's list of tasks to tick and add. */
 .add-tasks { margin-top: 12px; }
-.add-tasks h3 { margin: 0 0 8px; font-size: 1rem; }
+.add-tasks { margin-bottom: 12px; }
+.add-tasks > summary, .free-tasks > summary { cursor: pointer; }
+.add-tasks[open] > summary { margin-bottom: 8px; }
+.free-tasks { margin-bottom: 16px; }
 .add-tasks input[type="search"] { width: 100%; margin-bottom: 8px; }
 .pick-list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 320px; overflow-y: auto; border: 1px solid var(--line);
   border-radius: 8px; }
@@ -297,3 +300,6 @@ dialog.confirm .row { justify-content: flex-end; }
 .edit-icon { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 #details { scroll-margin-top: 72px; } /* clear of the sticky top bar */
 #details:target { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow 0.3s; }
+
+/* Why a form's buttons are off (app.js: valid before sending). */
+.invalid-note { margin-left: 8px; }

@@ -61,7 +61,7 @@
       <label class="inline">every <input name="reminder_hours" type="number" min="1" max="168" value="{{$in.ReminderHrs}}"> hours</label>
     </div>
     <p class="warn-note" data-reminder-warn role="status" hidden></p>
-    <p class="hint">If it's still not done one interval after the last reminder, or when the next one comes round, it's marked missed and everyone it's for is told.</p>
+    <p class="hint">If it's still not done one interval after the last reminder, or when the next one comes round, it's marked missed and everyone it's for is told. With no reminders it stays due until the next one comes round; a one-time task stays due until it's done.</p>
   </fieldset>
 
   {{if .Data.InFamily}}

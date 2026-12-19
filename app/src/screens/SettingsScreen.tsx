@@ -71,6 +71,15 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
     }
   };
 
+  // Save waits for a usable email (or none) and a time zone; the server
+  // checks again.
+  const problem =
+    email.trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+      ? "That email address doesn't look right."
+      : !tz.trim()
+        ? 'Choose a time zone.'
+        : '';
+
   const save = () =>
     run('save', async () => {
       onMe(await api.updateMe({ display_name: name, email, timezone: tz, notify_push: push, notify_email: mail, clock24: h24 }));
@@ -110,7 +119,8 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
           <Toggle label="Push notifications" value={push} onChange={setPush} />
           <Toggle label="Email reminders" value={mail} onChange={setMail} />
           <Toggle label="24-hour clock (18:30, not 6:30 PM)" value={h24} onChange={setH24} />
-          <Button title="Save" onPress={save} busy={busy === 'save'} disabled={!u} />
+          <Button title="Save" onPress={save} busy={busy === 'save'} disabled={!u || problem !== ''} />
+          {problem ? <Hint style={{ marginTop: 8, color: t.due }}>{problem}</Hint> : null}
         </Card>
 
         <Card>

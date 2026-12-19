@@ -16,6 +16,8 @@
 //  - a page's confirm dialog shows as a modal
 //  - the task form warns of a title already in use, and won't save it
 //  - the edit link by a task list's name jumps to its details
+//  - a form's buttons stay off until its fields are valid, with a note
+//    saying which field isn't (not the login form: see gateForms)
 (function () {
   "use strict";
 
@@ -29,6 +31,73 @@
   };
   let dragging = false;
 
+  // ---- turning buttons off ----
+  // A button can be off for several reasons at once (nothing changed yet,
+  // a field isn't valid, nothing ticked, a login wait); block turns one
+  // reason on or off, and the button is on only while none holds. One the
+  // page served already off stays off.
+  const block = function (button, reason, on) {
+    if (!("blocks" in button.dataset)) button.dataset.blocks = button.disabled ? "served" : "";
+    const reasons = button.dataset.blocks.split(" ").filter(function (r) { return r && r !== reason; });
+    if (on) reasons.push(reason);
+    button.dataset.blocks = reasons.join(" ");
+    button.disabled = reasons.length > 0;
+  };
+
+  // ---- valid before sending ----
+  // A form's submit buttons stay off while one of its fields that's shown
+  // isn't valid: the browser's own checks (required, minlength, pattern,
+  // min/max, email) and the page's custom ones (setCustomValidity). A note
+  // by the last button says which field and why. Forms marked
+  // data-no-gate are left alone: the login form, as browsers don't report
+  // a saved password they fill in until the page is touched.
+  const fieldName = function (el) {
+    if (el.dataset.field) return el.dataset.field;
+    if (el.getAttribute("aria-label")) return el.getAttribute("aria-label");
+    const label = el.closest("label");
+    if (!label) return el.name;
+    let text = "";
+    for (let n = label.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && (n.matches("input, select, textarea") || n.querySelector("input, select, textarea"))) break;
+      text += n.textContent;
+    }
+    return text.replace(/\(optional\)/, "").trim() || el.name;
+  };
+  const firstInvalid = function (form) {
+    return Array.prototype.find.call(form.elements, function (el) {
+      return el.willValidate && !el.validity.valid && !el.closest("[hidden]");
+    });
+  };
+  const checkForm = function (form) {
+    if (!form || form.tagName !== "FORM" || form.hasAttribute("data-no-gate") || form.method !== "post") return;
+    const buttons = form.querySelectorAll("button:not([type=button]):not([formnovalidate]), input[type=submit]");
+    if (!buttons.length) return;
+    const bad = firstInvalid(form);
+    buttons.forEach(function (b) { block(b, "invalid", !!bad); });
+    let note = form.querySelector("[data-invalid-note]");
+    if (!note && bad && !(bad.tagName === "SELECT" && bad.validity.valueMissing)) {
+      note = document.createElement("span");
+      note.className = "invalid-note hint";
+      note.setAttribute("data-invalid-note", "");
+      note.setAttribute("aria-live", "polite");
+      const last = buttons[buttons.length - 1];
+      last.insertAdjacentElement("afterend", note);
+    }
+    // A list still on its "Choose…" line explains itself.
+    const say = bad && !(bad.tagName === "SELECT" && bad.validity.valueMissing);
+    if (note) {
+      note.textContent = say ? fieldName(bad) + ": " + bad.validationMessage : "";
+      note.hidden = !say;
+    }
+  };
+  const gateForms = function (root) {
+    root.querySelectorAll("form").forEach(checkForm);
+  };
+  // After every page script's own handlers (they run first, on the field
+  // or the form), so custom checks and cut values are in place.
+  document.addEventListener("input", function (e) { checkForm(e.target.form); });
+  document.addEventListener("change", function (e) { checkForm(e.target.form); });
+
   // ---- tick lists ----
   // initPicks sets up the data-pick forms in root (again after a live
   // refresh replaces them).
@@ -37,7 +106,7 @@
       const button = form.querySelector("[data-pick-submit]");
       const filter = form.querySelector("[data-pick-filter]");
       const update = function () {
-        if (button) button.disabled = !form.querySelector('input[type="checkbox"]:checked');
+        if (button) block(button, "none-ticked", !form.querySelector('input[type="checkbox"]:checked'));
       };
       form.addEventListener("change", update);
       if (filter) {
@@ -79,7 +148,17 @@
       if (startLabel) startLabel.textContent = r === "once" ? "On" : "Starting";
       const assignee = form.querySelector("[data-shared]");
       if (assignee && shared) assignee.hidden = !shared.checked;
+      checkDays();
     };
+    // A weekly task needs a day of the week (the server says so too).
+    const checkDays = function () {
+      const days = form.querySelectorAll("input[name=weekday]");
+      if (!days.length) return;
+      const none = !Array.prototype.some.call(days, function (c) { return c.checked; });
+      days[0].dataset.field = "Days of the week";
+      days[0].setCustomValidity(repeat.value === "weekly" && none ? "Choose at least one day." : "");
+    };
+    form.querySelectorAll("input[name=weekday]").forEach(function (c) { c.addEventListener("change", checkDays); });
     // A new task's form remembers its schedule, reminder and paused
     // settings in this browser (per person, data-remember is the key) and
     // starts from them next time. data-restore is missing when the page
@@ -125,13 +204,21 @@
     // The follow-up reminders must fit before the task comes round again:
     // all of them within the shortest gap between occurrences less an hour
     // (tasks.MaxReminders on the server, which works it out the same way).
-    // A count that doesn't fit is cut down, with a note saying so.
+    // A count that doesn't fit is cut down, with a note saying so; the
+    // count asked for is kept, and comes back if the schedule changes so
+    // that it fits again.
     const remMax = form.elements.namedItem("reminder_max");
     const remHours = form.elements.namedItem("reminder_hours");
     const remWarn = form.querySelector("[data-reminder-warn]");
     const countMax = remMax ? Number(remMax.getAttribute("max")) || 10 : 10;
+    let wanted = remMax ? parseInt(remMax.value, 10) || 0 : 0;
+    // gapHours is the shortest gap between occurrences, 0 for a one-time
+    // task, or null while the repeat interval isn't a number yet.
     const gapHours = function () {
-      const every = Math.max(1, parseInt(form.elements.namedItem("every").value, 10) || 1);
+      const everyEl = form.elements.namedItem("every");
+      const typed = parseInt(everyEl.value, 10);
+      if (repeat.value !== "once" && everyEl.value.trim() !== "" && !(typed >= 1)) return null;
+      const every = Math.max(1, typed || 1);
       switch (repeat.value) {
         case "daily": return 24 * every;
         case "weekly": {
@@ -156,10 +243,12 @@
       if (!remMax || !remHours) return;
       const hours = parseInt(remHours.value, 10);
       const gap = gapHours();
-      const fits = gap && hours > 0 ? Math.min(countMax, Math.floor(Math.max(gap - 1, 0) / hours)) : countMax;
+      if (gap === null || !(hours > 0)) return; // wait for a number
+      const fits = gap ? Math.min(countMax, Math.floor(Math.max(gap - 1, 0) / hours)) : countMax;
       remMax.max = String(fits);
-      const want = parseInt(remMax.value, 10) || 0;
+      const want = Math.min(wanted, countMax);
       if (want <= fits) {
+        remMax.value = String(want);
         remWarn.hidden = true;
         return;
       }
@@ -171,6 +260,9 @@
           " hours is all that fits before it comes round again (in " + spanText(gap) + ").";
       remWarn.hidden = false;
     };
+    if (remMax) {
+      remMax.addEventListener("change", function () { wanted = parseInt(remMax.value, 10) || 0; });
+    }
     ["repeat", "every", "reminder_max", "reminder_hours"].forEach(function (name) {
       const el = form.elements.namedItem(name);
       if (el) el.addEventListener("change", fitReminders);
@@ -268,13 +360,10 @@
     const note = form.querySelector("[data-unsaved-note]");
     const update = function () {
       const dirty = changed(form);
-      if (save) save.disabled = !dirty;
+      if (save) block(save, "unchanged", !dirty);
       if (note) note.hidden = !dirty;
       // Buttons that act on the saved settings wait for a save.
-      document.querySelectorAll("[data-needs-saved]").forEach(function (b) {
-        if (!b.hasAttribute("data-was-disabled")) b.setAttribute("data-was-disabled", b.disabled ? "1" : "0");
-        b.disabled = dirty || b.getAttribute("data-was-disabled") === "1";
-      });
+      document.querySelectorAll("[data-needs-saved]").forEach(function (b) { block(b, "unsaved", dirty); });
       document.querySelectorAll("[data-save-first]").forEach(function (p) { p.hidden = !dirty; });
     };
     form.addEventListener("input", update);
@@ -385,6 +474,7 @@
       });
     };
     const detailsKey = function (d) {
+      if (d.dataset.key) return "key:" + d.dataset.key;
       const a = d.querySelector("a[href]");
       if (a) return "href:" + a.getAttribute("href");
       const s = d.querySelector("summary");
@@ -435,6 +525,7 @@
               });
             }
             initPicks(region);
+            gateForms(region);
           });
         })
         .catch(function () { /* try again at the next change */ })
@@ -502,14 +593,13 @@
   // ---- task titles ----
   // The task form's title box knows the titles already in use
   // (data-taken): a taken one, case ignored, shows why it can't be used
-  // and turns off the save button. (The server checks again.)
+  // and keeps the form from being sent. (The server checks again.)
   const titleBox = document.querySelector("input[data-taken]");
   if (titleBox) {
     let taken = [];
     try { taken = (JSON.parse(titleBox.dataset.taken) || []).map(fold); } catch (_) { taken = []; }
     const own = fold(titleBox.dataset.own || "");
     const warn = document.querySelector("[data-title-taken]");
-    const save = titleBox.form && titleBox.form.querySelector("[data-save-task]");
     const check = function () {
       const title = titleBox.value.trim();
       const key = fold(title);
@@ -519,7 +609,7 @@
         const name = warn.querySelector("[data-title]");
         if (name) name.textContent = title;
       }
-      if (save) save.disabled = clash;
+      titleBox.setCustomValidity(clash ? "Another task already has this title." : "");
       titleBox.setAttribute("aria-invalid", clash ? "true" : "false");
     };
     titleBox.addEventListener("input", check);
@@ -664,6 +754,19 @@
     });
   }
 
+  // ---- passwords typed twice ----
+  // A field with data-same-as must match the field of that name.
+  document.querySelectorAll("input[data-same-as]").forEach(function (again) {
+    const first = again.form && again.form.elements.namedItem(again.dataset.sameAs);
+    if (!first) return;
+    const check = function () {
+      again.setCustomValidity(again.value && again.value !== first.value ? "Doesn't match the new password." : "");
+    };
+    first.addEventListener("input", check);
+    again.addEventListener("input", check);
+    check();
+  });
+
   // ---- login cooldown ----
   const box = document.getElementById("cooldown");
   const button = document.getElementById("sign-in");
@@ -673,14 +776,17 @@
     const tick = function () {
       if (left <= 0) {
         box.remove();
-        button.disabled = false;
+        block(button, "cooldown", false);
         return;
       }
-      button.disabled = true;
+      block(button, "cooldown", true);
       timer.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
       left--;
       setTimeout(tick, 1000);
     };
     tick();
   }
+
+  // Last, once every script above has set its custom checks.
+  gateForms(document);
 })();

@@ -89,7 +89,7 @@ export function LoginScreen({ onLoggedIn, notice }: { onLoggedIn: (s: Session) =
             onSubmitEditing={submit}
             returnKeyType="go"
           />
-          <Button title="Log in" onPress={submit} busy={busy} />
+          <Button title="Log in" onPress={submit} busy={busy} disabled={!server.trim() || !username.trim() || !password} />
           <Hint style={{ marginTop: 12 }}>Accounts are created by your Timewheel administrator.</Hint>
         </Card>
       </ScrollView>

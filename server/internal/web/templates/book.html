@@ -24,6 +24,20 @@
     </div>
     {{end}}
   </div>
+  {{if $d.CanEdit}}
+  {{if $d.Tasks}}
+  <details class="card add-tasks" data-key="add-tasks">
+  <summary><strong>Add {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks</strong> <small class="hint">{{len $d.Tasks}} not in this list</small></summary>
+  <form method="post" action="/books/{{$b.ID}}/recipes" data-pick>
+    {{if gt (len $d.Tasks) 6}}<input type="search" placeholder="Filter by name…" aria-label="Filter tasks by name" data-pick-filter autocomplete="off">{{end}}
+    <ul class="pick-list">
+    {{range $d.Tasks}}<li><label class="inline"><input type="checkbox" name="task" value="{{.ID}}"> {{.Title}} <small class="hint">{{describe .}}</small></label></li>{{end}}
+    </ul>
+    <button data-pick-submit>Add ticked tasks</button>
+  </form>
+  </details>
+  {{else}}<p class="hint">All {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks are in this list already.</p>{{end}}
+  {{end}}
   {{if $d.Recipes}}
   <ul class="tasks recipes">
   {{range $d.Recipes}}
@@ -50,18 +64,6 @@
   </ul>
   {{else}}<p class="hint">No tasks in this list yet.</p>{{end}}
 
-  {{if $d.CanEdit}}
-  {{if $d.Tasks}}
-  <form method="post" action="/books/{{$b.ID}}/recipes" class="card add-tasks" data-pick>
-    <h3>Add {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks</h3>
-    {{if gt (len $d.Tasks) 6}}<input type="search" placeholder="Filter by name…" aria-label="Filter tasks by name" data-pick-filter autocomplete="off">{{end}}
-    <ul class="pick-list">
-    {{range $d.Tasks}}<li><label class="inline"><input type="checkbox" name="task" value="{{.ID}}"> {{.Title}} <small class="hint">{{describe .}}</small></label></li>{{end}}
-    </ul>
-    <button data-pick-submit>Add ticked tasks</button>
-  </form>
-  {{else}}<p class="hint">All {{if $d.OnBehalf}}{{$b.OwnerName}}'s{{else}}your{{end}} tasks are in this list already.</p>{{end}}
-  {{end}}
 </section>
 
 {{if $d.CanEdit}}

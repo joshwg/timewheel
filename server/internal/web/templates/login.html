@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="card narrow center">
   <h1>Log in</h1>
-  <form method="post" action="/login" id="login-form">
+  <form method="post" action="/login" id="login-form" data-no-gate>
     <input type="hidden" name="next" value="{{.Data.Next}}">
     <label>Username <input name="username" value="{{.Data.Username}}" autocomplete="username" autocapitalize="none" required autofocus></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>

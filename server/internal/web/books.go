@@ -37,6 +37,7 @@ type booksData struct {
 	Q      string
 	Mine   []bookItem
 	Public []bookItem
+	Free   []store.Task    // the viewer's tasks in no task list they can see
 	New    tasks.BookInput // the new-book form, refilled after an error
 }
 
@@ -72,7 +73,35 @@ func (s *Server) renderBooks(w http.ResponseWriter, r *http.Request, status int,
 		s.serverError(w, err)
 		return
 	}
+	if d.Free, err = s.freeTasks(currentUser(r)); err != nil {
+		s.serverError(w, err)
+		return
+	}
 	s.render(w, r, status, "books", page{Title: "Task lists", Err: errMsg, Data: d})
+}
+
+// freeTasks returns u's visible tasks that are in none of the task lists u
+// can see: the same set as the Tasks page's "In no task list" filter.
+func (s *Server) freeTasks(u store.User) ([]store.Task, error) {
+	all, err := s.cfg.Store.VisibleTasks(u)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(all))
+	for i, t := range all {
+		ids[i] = t.ID
+	}
+	in, err := s.cfg.Tasks.BooksOf(u, ids)
+	if err != nil {
+		return nil, err
+	}
+	var free []store.Task
+	for _, t := range all {
+		if len(in[t.ID]) == 0 {
+			free = append(free, t)
+		}
+	}
+	return free, nil
 }
 
 func (s *Server) booksPage(w http.ResponseWriter, r *http.Request) {

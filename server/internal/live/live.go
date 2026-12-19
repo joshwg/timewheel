@@ -1,7 +1,8 @@
 // Package live tells open web pages when something they may show has
 // changed, so they can refresh themselves. Every write to the database
-// pokes the hub; it reads the activity entries added since it last looked
-// and signals each subscriber allowed to see one of them.
+// pokes the hub; it reads the activity entries added since it last looked,
+// and those the store says were changed or deleted, and signals each
+// subscriber allowed to see one of them.
 package live
 
 import (
@@ -111,6 +112,10 @@ func (h *Hub) Run(ctx context.Context) {
 		var err error
 		if h.last, err = h.scan(h.last); err != nil {
 			h.Log.Printf("live: %v", err)
+		}
+		// Entries changed or deleted (an Undo): they have no new id.
+		if list := h.Store.TakeTouched(); len(list) > 0 {
+			h.signal(list)
 		}
 	}
 }

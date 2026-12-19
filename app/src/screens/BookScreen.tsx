@@ -155,8 +155,8 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
   };
 
   // ---- the form (a new book, or editing this one) ----
-  // Save is on only once something differs from the saved book (a new
-  // book needs a name).
+  // Save is on only once something differs from the saved book, and the
+  // name isn't blank.
   const changed =
     editing !== null &&
     (id === null || !book
@@ -189,7 +189,13 @@ export function BookScreen({ api, id, onBack, onOpenBook, onOpenTask, onChanged,
                 trackColor={{ true: t.accent, false: t.line }}
               />
             </View>
-            <Button title={id === null ? 'Create' : 'Save'} onPress={save} busy={busy === 'save'} disabled={!changed} />
+            <Button
+              title={id === null ? 'Create' : 'Save'}
+              onPress={save}
+              busy={busy === 'save'}
+              disabled={!changed || !editing.name.trim()}
+            />
+            {!editing.name.trim() ? <Hint style={{ color: t.due }}>Give the list a name.</Hint> : null}
             {id !== null && changed ? <Hint style={{ color: t.due }}>Unsaved changes</Hint> : null}
           </Card>
         </ScrollView>

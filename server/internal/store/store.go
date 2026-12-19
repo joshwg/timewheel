@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"modernc.org/sqlite" // registers the "sqlite" driver
@@ -58,6 +59,12 @@ type Store struct {
 	// changed gets a token after each write that committed (it never
 	// blocks: one waiting token stands for any number of writes).
 	changed chan struct{}
+
+	// touched holds the activity entries changed or deleted since
+	// live.Hub last took them (TakeTouched), so the pages that show them
+	// refresh too; new entries it finds by id.
+	touchedMu sync.Mutex
+	touched   []Activity
 }
 
 // migrations are the schema changes in order; the database's user_version
@@ -219,6 +226,10 @@ var migrations = []string{
 
 	// 5: a user's choice of a 24-hour clock over AM/PM.
 	`ALTER TABLE users ADD COLUMN clock24 INTEGER NOT NULL DEFAULT 0;`,
+
+	// 6: after an Undo, the occurrence is held (not marked missed) until
+	// the end of that day.
+	`ALTER TABLE tasks ADD COLUMN hold_until INTEGER;`,
 }
 
 // Open opens (creating if missing) the database at path and brings its
@@ -299,6 +310,24 @@ func (s *Store) poke() {
 	case s.changed <- struct{}{}:
 	default:
 	}
+}
+
+// noteTouched records activity entries a write changed or deleted, for
+// TakeTouched; the commit's poke wakes live.Hub to take them.
+func (s *Store) noteTouched(list ...Activity) {
+	s.touchedMu.Lock()
+	defer s.touchedMu.Unlock()
+	s.touched = append(s.touched, list...)
+}
+
+// TakeTouched returns and forgets the activity entries changed or deleted
+// since it was last called (only their ids and who may see them are set).
+func (s *Store) TakeTouched() []Activity {
+	s.touchedMu.Lock()
+	defer s.touchedMu.Unlock()
+	out := s.touched
+	s.touched = nil
+	return out
 }
 
 // Changed has a token whenever something was written since it was last
