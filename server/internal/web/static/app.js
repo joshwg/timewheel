@@ -367,6 +367,9 @@
     return Array.prototype.some.call(form.elements, function (el) {
       if (el.type === "checkbox" || el.type === "radio") return el.checked !== el.defaultChecked;
       if (el.tagName === "SELECT") {
+        // With no option marked selected, a single select starts on its first.
+        const marked = Array.prototype.some.call(el.options, function (o) { return o.defaultSelected; });
+        if (!marked && !el.multiple) return el.selectedIndex > 0;
         return Array.prototype.some.call(el.options, function (o) { return o.selected !== o.defaultSelected; });
       }
       if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
