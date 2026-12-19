@@ -67,12 +67,28 @@ type Store struct {
 	touched   []Activity
 }
 
-// migrations are the schema changes in order; the database's user_version
-// is how many of them it has had. Never edit one that has shipped: add a
-// new one.
-var migrations = []string{
-	// 1: the whole first schema.
-	`CREATE TABLE families (
+// The schema starts from a baseline: the whole schema as it stood at
+// schema version baseVersion (Timewheel 0.2.3), when the earlier upgrade
+// steps were folded into it. A new database gets the baseline; one at
+// baseVersion or later opens; an older one is refused, and must first be
+// opened once by Timewheel 0.2.3, which brings it up to baseVersion.
+//
+// Some notes on the tables:
+//   - devices.disabled: a device turned off from the website gets no
+//     access and no notifications until it is turned back on.
+//   - tasks.hold_until: after an Undo, the occurrence isn't marked missed
+//     before then (the end of that day).
+//   - books and recipes are task lists and their tasks (called recipe
+//     books until Dec 2026). A recipe is a copy of a task's definition
+//     (no start date or state); task_id links it to the task it was copied
+//     from or made into, in the book owner's account, so the list can turn
+//     its tasks on and off.
+//   - activity is the log of what happened, per family. Entries copy the
+//     names they show and don't depend on what they are about, so they
+//     outlive deleted tasks, books, devices and people.
+const baseVersion = 6
+
+const baseline = `CREATE TABLE families (
 		id         INTEGER PRIMARY KEY AUTOINCREMENT,
 		name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
 		created_at INTEGER NOT NULL
@@ -91,7 +107,8 @@ var migrations = []string{
 		timezone      TEXT    NOT NULL,
 		notify_push   INTEGER NOT NULL DEFAULT 1,
 		notify_email  INTEGER NOT NULL DEFAULT 1,
-		created_at    INTEGER NOT NULL
+		created_at    INTEGER NOT NULL,
+		clock24       INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX users_family ON users(family_id);
 	CREATE TABLE sessions (
@@ -110,7 +127,8 @@ var migrations = []string{
 		platform     TEXT    NOT NULL,
 		push_token   TEXT    NOT NULL DEFAULT '',
 		created_at   INTEGER NOT NULL,
-		last_seen_at INTEGER NOT NULL
+		last_seen_at INTEGER NOT NULL,
+		disabled     INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX devices_user ON devices(user_id);
 	CREATE TABLE login_attempts (
@@ -144,7 +162,8 @@ var migrations = []string{
 		reminders_sent          INTEGER NOT NULL DEFAULT 0,
 		last_notified_at        INTEGER,
 		created_at              INTEGER NOT NULL,
-		updated_at              INTEGER NOT NULL
+		updated_at              INTEGER NOT NULL,
+		hold_until              INTEGER
 	);
 	CREATE INDEX tasks_owner ON tasks(owner_id);
 	CREATE INDEX tasks_family ON tasks(family_id);
@@ -159,13 +178,8 @@ var migrations = []string{
 		at      INTEGER NOT NULL
 	);
 	CREATE INDEX task_events_task ON task_events(task_id, at);
-	CREATE INDEX task_events_at ON task_events(at);`,
-
-	// 2: recipe books. A recipe is a copy of a task's definition (no start
-	// date or state); task_id links it to the task it was copied from or
-	// made into, in the book owner's account, so the book can turn its
-	// tasks on and off.
-	`CREATE TABLE books (
+	CREATE INDEX task_events_at ON task_events(at);
+	CREATE TABLE books (
 		id          INTEGER PRIMARY KEY AUTOINCREMENT,
 		owner_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		family_id   INTEGER REFERENCES families(id) ON DELETE SET NULL,
@@ -196,16 +210,8 @@ var migrations = []string{
 		created_at              INTEGER NOT NULL
 	);
 	CREATE UNIQUE INDEX recipes_title ON recipes(book_id, title COLLATE NOCASE);
-	CREATE INDEX recipes_task ON recipes(task_id);`,
-
-	// 3: a device can be turned off from the website: no access, no
-	// notifications, until it is turned back on.
-	`ALTER TABLE devices ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;`,
-
-	// 4: the activity log: what happened, per family. Entries copy the
-	// names they show and don't depend on what they are about, so they
-	// outlive deleted tasks, books, devices and people.
-	`CREATE TABLE activity (
+	CREATE INDEX recipes_task ON recipes(task_id);
+	CREATE TABLE activity (
 		id           INTEGER PRIMARY KEY AUTOINCREMENT,
 		at           INTEGER NOT NULL,
 		family_id    INTEGER REFERENCES families(id) ON DELETE SET NULL,
@@ -222,15 +228,13 @@ var migrations = []string{
 	);
 	CREATE INDEX activity_family ON activity(family_id, id);
 	CREATE INDEX activity_owner ON activity(owner_id, id);
-	CREATE INDEX activity_at ON activity(at);`,
+	CREATE INDEX activity_at ON activity(at);`
 
-	// 5: a user's choice of a 24-hour clock over AM/PM.
-	`ALTER TABLE users ADD COLUMN clock24 INTEGER NOT NULL DEFAULT 0;`,
-
-	// 6: after an Undo, the occurrence is held (not marked missed) until
-	// the end of that day.
-	`ALTER TABLE tasks ADD COLUMN hold_until INTEGER;`,
-}
+// migrations are the schema changes since the baseline, in order:
+// migrations[i] takes a database from version baseVersion+i to
+// baseVersion+i+1 (its user_version). Never edit one that has shipped:
+// add a new one.
+var migrations = []string{}
 
 // Open opens (creating if missing) the database at path and brings its
 // schema up to date.
@@ -261,22 +265,46 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// migrate applies the migrations the database hasn't had yet, each in its
-// own transaction together with the user_version that records it.
+// migrate gives a new database the baseline, then applies the migrations
+// the database hasn't had yet, each in its own transaction together with
+// the user_version that records it.
 func (s *Store) migrate() error {
 	var have int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&have); err != nil {
 		return err
 	}
-	if have > len(migrations) {
-		return fmt.Errorf("database schema version %d is newer than this server's %d", have, len(migrations))
-	}
-	for i := have; i < len(migrations); i++ {
+	latest := baseVersion + len(migrations)
+	switch {
+	case have > latest:
+		return fmt.Errorf("database schema version %d is newer than this server's %d", have, latest)
+	case have == 0:
+		var tables int
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").Scan(&tables); err != nil {
+			return err
+		}
+		if tables > 0 {
+			return errors.New("the database has tables but no schema version: it isn't a Timewheel database")
+		}
 		err := s.tx(func(tx *sql.Tx) error {
-			if _, err := tx.Exec(migrations[i]); err != nil {
-				return fmt.Errorf("migration %d: %w", i+1, err)
+			if _, err := tx.Exec(baseline); err != nil {
+				return fmt.Errorf("baseline: %w", err)
 			}
-			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1))
+			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", baseVersion))
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		have = baseVersion
+	case have < baseVersion:
+		return fmt.Errorf("database schema version %d is from before Timewheel 0.2.3: open it once with 0.2.3 to update it, then with this version", have)
+	}
+	for v := have; v < latest; v++ {
+		err := s.tx(func(tx *sql.Tx) error {
+			if _, err := tx.Exec(migrations[v-baseVersion]); err != nil {
+				return fmt.Errorf("migration %d: %w", v+1, err)
+			}
+			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1))
 			return err
 		})
 		if err != nil {

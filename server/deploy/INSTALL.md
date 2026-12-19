@@ -46,7 +46,7 @@ sudo install -o root -g root -m 0755 timewheel /var/lib/timewheel/server/ && sud
 curl -s https://timewheel.example.com/api/v1/health
 ```
 
-The database migrates itself on start. Back it up with
+The database updates its own schema on start. A database from before 0.2.3 is refused: open it once with 0.2.3 first. Back it up with
 `sudo sqlite3 /var/lib/timewheel/data/timewheel.db ".backup /root/timewheel-$(date +%F).db"`.
 
 ## Check that only the data directory is writable

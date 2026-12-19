@@ -19,7 +19,7 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
 
 ## Rules
 
-- **Schema changes:** add a new entry to `migrations` in `store/store.go`. Never edit one that has shipped.
+- **Schema changes:** add a new entry to `migrations` in `store/store.go`. Never edit one that has shipped. The `baseline` there is the whole schema at `baseVersion` (0.2.3); a database older than that is refused. To fold later migrations into the baseline, check that every live database has run the latest version first, then move them in and raise `baseVersion`.
 - **Data location:** data and secrets must never sit under the server's directory or be reachable from the web.
   - Deploy paths: binary in /var/lib/timewheel/server (root-owned), data in /var/lib/timewheel/data (the only path the service may write), secrets in /etc/timewheel.
   - Development: `./data`.
