@@ -114,7 +114,10 @@ button:hover, .button:hover { background: var(--accent-dark); border-color: var(
 button.ghost, .button.ghost { background: transparent; color: var(--accent); }
 button.ghost:hover, .button.ghost:hover { background: var(--accent-tint); }
 button.danger { background: var(--err); border-color: var(--err); color: #fff; }
-button.small { padding: 3px 10px; font-size: 0.9rem; }
+button.small, .button.small { padding: 3px 10px; font-size: 0.9rem; }
+/* An outlined button in the error colour, for Delete beside other actions. */
+button.danger.ghost { background: transparent; border-color: var(--err); color: var(--err); }
+button.danger.ghost:hover { background: var(--err); color: #fff; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 .warn-note { background: var(--due-tint); color: var(--fg); border-left: 4px solid var(--due); padding: 8px 12px; border-radius: 6px; margin: 8px 0 0; }
 .warn-note[hidden] { display: none; }
@@ -309,11 +312,14 @@ dialog.confirm .row { justify-content: flex-end; }
 /* A pause menu (the pauseMenu partial): with app.js, the date box and
    button show only for "until a date…". */
 .pause-menu { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.pause-menu select { width: auto; }
+.pause-menu select { width: 7.5em; text-overflow: ellipsis; } /* fits "Pause…"; the open list shows every choice in full */
 .pause-menu input[type="date"] { width: auto; }
 .js .pause-menu:not(.dated) [data-pause-until], .js .pause-menu:not(.dated) [data-pause-go] { display: none; }
 
 /* The Task Admin page: its Tasks section, then the task lists. */
 .admin-tasks { margin-bottom: 28px; }
-.admin-list .task-actions { flex-wrap: wrap; }
+.admin-list .task-actions { flex-wrap: wrap; align-items: center; }
+/* Edit, Pause and Delete the same size: one height, font and padding. */
+.admin-list .task-actions :is(.button, button, select, input[type="date"]) { box-sizing: border-box; height: 2.1rem; padding: 0 12px;
+  font-size: 0.9rem; line-height: calc(2.1rem - 2px); vertical-align: middle; }
 .lists-head { margin-top: 8px; }

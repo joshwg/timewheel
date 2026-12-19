@@ -95,7 +95,7 @@
         {{if canDelete $.User .}}
         <form method="post" action="/tasks/{{.ID}}/delete" data-confirm="Delete “{{.Title}}” and its history? This can't be undone.">
           <input type="hidden" name="back" value="admin"><input type="hidden" name="query" value="{{$ts.Query}}">
-          <button class="danger small">Delete</button></form>
+          <button class="danger ghost small">Delete</button></form>
         {{end}}
       </span>
     </li>
