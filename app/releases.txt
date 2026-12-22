@@ -1,2 +1,3 @@
 # Android releases checked by publish-apk.sh: version, build number, SHA-256, date
 0.3.0 13 2d0a5ca225d257b5c1b562ee664d47a17140247e8c8fb023a2442963e02da8a9 2026-12-22
+0.3.1 14 4d3dede81fd68616df0fc46654029d15972ad196cfcc5982db0207b67bbc5d9b 2026-12-22
