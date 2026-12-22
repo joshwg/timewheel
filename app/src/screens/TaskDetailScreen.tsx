@@ -9,6 +9,7 @@ import { pausedText, relative, when } from '../format';
 import { PauseMenu } from '../PauseMenu';
 import { dismissTask } from '../notifications';
 import { addToBookAsking } from '../bookAdd';
+import { intervalText } from '../reminders';
 import { useTheme } from '../theme';
 import { BookIcon, Button, Card, ErrorText, Field, Header, Hint, Label, statusColor } from '../ui';
 
@@ -139,7 +140,7 @@ export function TaskDetailScreen({ api, id, onBack, onEdit, onOpenBook, onChange
                 label="Reminders"
                 value={
                   task.input.reminder_max
-                    ? `Up to ${task.input.reminder_max} more, every ${task.input.reminder_interval_hours} h` +
+                    ? `Up to ${task.input.reminder_max} more, every ${intervalText(task.input.reminder_interval_minutes)}` +
                       (task.notified_at ? ` (${task.reminders_sent} sent)` : '')
                     : 'Just the one notification'
                 }

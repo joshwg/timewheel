@@ -8,7 +8,7 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
   - `config`: every limit and tunable, in one place. Fixed rules are `const`s in `limits.go`. Operational settings are `var`s that `settings.go` overrides from `TIMEWHEEL_*` env vars, checking ranges. A new setting gets an entry there and a line in `deploy/timewheel.env.example`.
   - `schedule`: recurrence math only, with no database
   - `fold`: how text is compared with case ignored (full Unicode case folding). Titles, names and descriptions are stored as typed and compared only through `fold.Key`, or the `fold()` SQL function the store registers. SQLite's `NOCASE` and `LIKE` handle only A to Z, so don't use them for these comparisons. `app.js` and `app/src/filters.ts` each have a matching `fold`.
-  - `store`: SQLite schema, migrations and queries
+  - `store`: SQLite schema and queries
   - `auth`: passwords, throttling, web sessions, device tokens, and profile validation
   - `tasks`: task rules (access, input, complete/postpone/skip/pause, search and timeframes), task lists (`books.go`; called recipe books until Dec 2026, and still "book" and "recipe" in code, URLs, the API and the export format), administrators acting for users (`admin.go`), the Done and Skip links in emails (`emaillinks.go`; opening one must never change anything, only its page's form may), the activity log and device actions (`activity.go`; task events reach the log from `store.addEvent`), and the reminder loop. The website and the API both call it.
   - `live`: tells open web pages to refresh. Every committed write pokes it, and it signals the subscribers who may see the new activity entries. `web/live.go` serves the `GET /events` stream, and `app.js` swaps in the page's `data-live` parts.
@@ -20,7 +20,7 @@ These come on top of `~/projects/CLAUDE.md`. The README gives the overview.
 
 ## Rules
 
-- **Schema changes:** add a new entry to `migrations` in `store/store.go`. Never edit one that has shipped. The `baseline` there is the whole schema at `baseVersion` (0.2.3); a database older than that is refused. To fold later migrations into the baseline, check that every live database has run the latest version first, then move them in and raise `baseVersion`.
+- **Schema changes:** the server holds only the current schema (`schema` and `schemaVersion` in `store/store.go`), creates it in a new database, and never changes an existing one: it refuses any other version. Changes to existing databases go in `server/deploy/update-db.sh`, which Josh runs with the server stopped. For each change: edit `schema`, raise `schemaVersion`, and add a `step_N` to the script and raise its `TARGET`. Never edit a step that has shipped. `TestUpdateScript` checks that an updated database matches a new one.
 - **Data location:** data and secrets must never sit under the server's directory or be reachable from the web.
   - Deploy paths: binary in /var/lib/timewheel/server (root-owned), data in /var/lib/timewheel/data (the only path the service may write), secrets in /etc/timewheel.
   - Development: `./data`.

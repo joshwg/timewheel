@@ -67,12 +67,14 @@ type Store struct {
 	touched   []Activity
 }
 
-// The schema starts from a baseline: the whole schema as it stood at
-// schema version baseVersion (Timewheel 0.2.3), when the earlier upgrade
-// steps were folded into it. A new database gets the baseline; one at
-// baseVersion or later opens; an older one is refused, and must first be
-// opened once by Timewheel 0.2.3, which brings it up to baseVersion.
-//
+// schemaVersion is the version of the schema below (the database's
+// user_version). The server only ever creates it, in a new database. It
+// never changes an existing one: deploy/update-db.sh does that, and the
+// server refuses a database of any other version. To change the schema:
+// change it here, raise schemaVersion, and add the step from the version
+// before to update-db.sh (TestUpdateScript checks that the two agree).
+const schemaVersion = 10
+
 // Some notes on the tables:
 //   - devices.disabled: a device turned off from the website gets no
 //     access and no notifications until it is turned back on.
@@ -86,9 +88,12 @@ type Store struct {
 //   - activity is the log of what happened, per family. Entries copy the
 //     names they show and don't depend on what they are about, so they
 //     outlive deleted tasks, books, devices and people.
-const baseVersion = 6
-
-const baseline = `CREATE TABLE families (
+//   - tasks.paused_until: when a pause ends on its own (NULL: when someone
+//     resumes it).
+//   - email_links are the Done and Skip links in reminder emails. email is
+//     the address a link was sent to: it stops working if that changes.
+//   - activity.due_at is when the occurrence an entry is about was due.
+const schema = `CREATE TABLE families (
 		id         INTEGER PRIMARY KEY AUTOINCREMENT,
 		name       TEXT    NOT NULL UNIQUE COLLATE NOCASE,
 		created_at INTEGER NOT NULL
@@ -155,7 +160,7 @@ const baseline = `CREATE TABLE families (
 		start_date              TEXT    NOT NULL,
 		timezone                TEXT    NOT NULL,
 		reminder_max            INTEGER NOT NULL DEFAULT 0,
-		reminder_interval_hours INTEGER NOT NULL DEFAULT 24,
+		reminder_interval_minutes INTEGER NOT NULL DEFAULT 1440,
 		paused                  INTEGER NOT NULL DEFAULT 0,
 		due_at                  INTEGER,
 		notified_at             INTEGER,
@@ -163,7 +168,8 @@ const baseline = `CREATE TABLE families (
 		last_notified_at        INTEGER,
 		created_at              INTEGER NOT NULL,
 		updated_at              INTEGER NOT NULL,
-		hold_until              INTEGER
+		hold_until              INTEGER,
+		paused_until            INTEGER
 	);
 	CREATE INDEX tasks_owner ON tasks(owner_id);
 	CREATE INDEX tasks_family ON tasks(family_id);
@@ -206,7 +212,7 @@ const baseline = `CREATE TABLE families (
 		month                   INTEGER NOT NULL DEFAULT 0,
 		time_of_day             INTEGER NOT NULL,
 		reminder_max            INTEGER NOT NULL DEFAULT 0,
-		reminder_interval_hours INTEGER NOT NULL DEFAULT 24,
+		reminder_interval_minutes INTEGER NOT NULL DEFAULT 1440,
 		created_at              INTEGER NOT NULL
 	);
 	CREATE UNIQUE INDEX recipes_title ON recipes(book_id, title COLLATE NOCASE);
@@ -224,23 +230,13 @@ const baseline = `CREATE TABLE families (
 		subject_id   INTEGER NOT NULL DEFAULT 0,
 		kind         TEXT    NOT NULL,
 		subject      TEXT    NOT NULL DEFAULT '',
-		detail       TEXT    NOT NULL DEFAULT ''
+		detail       TEXT    NOT NULL DEFAULT '',
+		due_at       INTEGER
 	);
 	CREATE INDEX activity_family ON activity(family_id, id);
 	CREATE INDEX activity_owner ON activity(owner_id, id);
-	CREATE INDEX activity_at ON activity(at);`
-
-// migrations are the schema changes since the baseline, in order:
-// migrations[i] takes a database from version baseVersion+i to
-// baseVersion+i+1 (its user_version). Never edit one that has shipped:
-// add a new one.
-var migrations = []string{
-	// 7: a pause can end on its own: paused_until is when (nil: paused
-	// until someone resumes it).
-	`ALTER TABLE tasks ADD COLUMN paused_until INTEGER;`,
-	// 8: the Done and Skip links in reminder emails. email is the address
-	// a link was sent to: it stops working if the user's address changes.
-	`CREATE TABLE email_links (
+	CREATE INDEX activity_at ON activity(at);
+	CREATE TABLE email_links (
 		token_hash TEXT    PRIMARY KEY,
 		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		email      TEXT    NOT NULL,
@@ -251,17 +247,10 @@ var migrations = []string{
 	);
 	CREATE INDEX email_links_expires ON email_links(expires_at);
 	CREATE INDEX email_links_user ON email_links(user_id);
-	CREATE INDEX email_links_task ON email_links(task_id);`,
-	// 9: activity entries keep the due time of the occurrence they are
-	// about, filled in for past ones from the history of tasks that remain.
-	`ALTER TABLE activity ADD COLUMN due_at INTEGER;
-	UPDATE activity SET due_at = (SELECT e.due_at FROM task_events e
-		WHERE e.task_id = activity.subject_id AND e.at = activity.at AND e.kind = activity.kind
-		ORDER BY e.id DESC LIMIT 1) WHERE subject_type = 'task';`,
-}
+	CREATE INDEX email_links_task ON email_links(task_id);`
 
-// Open opens (creating if missing) the database at path and brings its
-// schema up to date.
+// Open opens the database at path, creating it if missing. It refuses one
+// whose schema isn't this server's (see schemaVersion).
 func Open(path string) (*Store, error) {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
@@ -280,8 +269,8 @@ func Open(path string) (*Store, error) {
 	// transactions from waiting on each other's locks.
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db, changed: make(chan struct{}, 1)}
-	if err := s.migrate(); err != nil {
-		return nil, errors.Join(fmt.Errorf("migrate %s: %w", path, err), db.Close())
+	if err := s.prepare(); err != nil {
+		return nil, errors.Join(fmt.Errorf("open %s: %w", path, err), db.Close())
 	}
 	return s, nil
 }
@@ -289,53 +278,35 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// migrate gives a new database the baseline, then applies the migrations
-// the database hasn't had yet, each in its own transaction together with
-// the user_version that records it.
-func (s *Store) migrate() error {
+// prepare creates the schema in a new database, and refuses one that isn't
+// at this server's version.
+func (s *Store) prepare() error {
 	var have int
 	if err := s.db.QueryRow("PRAGMA user_version").Scan(&have); err != nil {
 		return err
 	}
-	latest := baseVersion + len(migrations)
 	switch {
-	case have > latest:
-		return fmt.Errorf("database schema version %d is newer than this server's %d", have, latest)
-	case have == 0:
-		var tables int
-		if err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").Scan(&tables); err != nil {
-			return err
-		}
-		if tables > 0 {
-			return errors.New("the database has tables but no schema version: it isn't a Timewheel database")
-		}
-		err := s.tx(func(tx *sql.Tx) error {
-			if _, err := tx.Exec(baseline); err != nil {
-				return fmt.Errorf("baseline: %w", err)
-			}
-			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", baseVersion))
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		have = baseVersion
-	case have < baseVersion:
-		return fmt.Errorf("database schema version %d is from before Timewheel 0.2.3: open it once with 0.2.3 to update it, then with this version", have)
+	case have == schemaVersion:
+		return nil
+	case have > schemaVersion:
+		return fmt.Errorf("the database is at schema version %d, newer than this server's %d", have, schemaVersion)
+	case have > 0:
+		return fmt.Errorf("the database is at schema version %d and this server needs %d: stop the server, run update-db.sh (it comes with the server), then start it again", have, schemaVersion)
 	}
-	for v := have; v < latest; v++ {
-		err := s.tx(func(tx *sql.Tx) error {
-			if _, err := tx.Exec(migrations[v-baseVersion]); err != nil {
-				return fmt.Errorf("migration %d: %w", v+1, err)
-			}
-			_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", v+1))
-			return err
-		})
-		if err != nil {
-			return err
-		}
+	var tables int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'").Scan(&tables); err != nil {
+		return err
 	}
-	return nil
+	if tables > 0 {
+		return errors.New("the database has tables but no schema version: it isn't a Timewheel database")
+	}
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(schema); err != nil {
+			return fmt.Errorf("create the schema: %w", err)
+		}
+		_, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
+		return err
+	})
 }
 
 // tx runs fn in a transaction, committing when it returns nil.

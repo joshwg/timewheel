@@ -179,10 +179,14 @@ const (
 	// get after its first notification.
 	ReminderMaxCount = 10
 
-	// ReminderMinIntervalHours and ReminderMaxIntervalHours bound the time
-	// between follow-up reminders.
-	ReminderMinIntervalHours = 1
-	ReminderMaxIntervalHours = 168
+	// The time between follow-up reminders is a number of minutes (from
+	// ReminderMinutesStep to ReminderMinutesMax, in steps of
+	// ReminderMinutesStep), hours (1 to ReminderHoursMax) or days (1 to
+	// ReminderDaysMax). app.js and app/src/reminders.ts have the same limits.
+	ReminderMinutesStep = 5
+	ReminderMinutesMax  = 500
+	ReminderHoursMax    = 200
+	ReminderDaysMax     = 365
 
 	// PauseMaxDays is the furthest ahead a pause may be set to end on a
 	// chosen date (longer than that: pause until resumed).

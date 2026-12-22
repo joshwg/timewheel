@@ -43,12 +43,25 @@ sudo certbot --apache -d timewheel.example.com
 ## Upgrade
 
 ```bash
-sudo install -o root -g root -m 0755 timewheel /var/lib/timewheel/server/ && sudo systemctl restart timewheel
+sudo systemctl stop timewheel
+sudo ./update-db.sh
+sudo install -o root -g root -m 0755 timewheel /var/lib/timewheel/server/
+sudo systemctl start timewheel
 curl -s https://timewheel.example.com/api/v1/health
 ```
 
-The database updates its own schema on start. A database from before 0.2.3 is refused: open it once with 0.2.3 first. Back it up with
-`sudo sqlite3 /var/lib/timewheel/data/timewheel.db ".backup /root/timewheel-$(date +%F).db"`.
+The server never changes an existing database's layout: it refuses to start on
+an old one until `update-db.sh` has been run. The script needs the `sqlite3`
+program (3.35 or later). It backs the database up beside itself
+(`timewheel.db.vN-DATE.bak`), makes all its changes or none, and does nothing
+when there is nothing to update. Go on only if it says `updated` or
+`already up to date`. The backups are full copies: delete old ones when you no
+longer need them.
+
+To go back: stop the server, put the backup back in place of `timewheel.db`
+(owner `timewheel`, mode 0600, with any `timewheel.db-wal` and `-shm` files
+removed), install the old binary and start it. Anything recorded since the
+update is lost.
 
 ## Offer the Android app
 

@@ -5,6 +5,19 @@
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+# - backups made by update-db.sh: full copies of a database
+*.bak
+# - downloaded or built apps
+*.apk
+*.aab
+
+# what Go's tests and profiling leave behind (internal/store/testdata is
+# part of the tests: keep it)
+*.test
+*.out
+*.prof
+coverage.*
 
 # secrets, anywhere in the repo: never commit
 # - settings files (development .env, the server's timewheel.env);

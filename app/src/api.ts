@@ -49,7 +49,7 @@ export type TaskInput = {
   shared: boolean;
   assignee_id: number;
   reminder_max: number;
-  reminder_interval_hours: number;
+  reminder_interval_minutes: number; // see reminders.ts for what is allowed
   paused: boolean;
 };
 

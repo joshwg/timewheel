@@ -16,12 +16,6 @@ const (
 	HorizonFar      = "far"   // more than 3 months away
 )
 
-// HorizonLabels are the words shown with each colour.
-var HorizonLabels = map[string]string{
-	HorizonToday: "Today", HorizonTomorrow: "Tomorrow", HorizonWeek: "This week",
-	HorizonMonth: "This month", HorizonLater: "Later", HorizonFar: "Far away",
-}
-
 // Horizon says how far off t's current occurrence is, by calendar days in
 // the task's time zone; "" when it is paused or finished. "This week" and
 // "this month" run from today, so Monday is still this week on a Saturday.

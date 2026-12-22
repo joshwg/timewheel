@@ -6,7 +6,7 @@
   --accent: #0f766e; --accent-dark: #0b5953; --accent-tint: #e3f2f0;
   --due: #b45309; --due-tint: #fff3e0; --paused: #6b7280; --paused-tint: #eef0f3;
   --ok-bg: #e6f4ea; --ok: #1e6b35; --err-bg: #fdecea; --err: #a52a1a;
-  --tomorrow: #8a2f9e; --tomorrow-tint: #f7e9fb; --week: #1d5fbf; --week-tint: #e6effc; --far: #5f6b7a;
+  --tomorrow: #be185d; --tomorrow-tint: #fde8f1; --week: #1d5fbf; --week-tint: #e6effc; --far: #6d3fc0; --far-tint: #ece6fc;
   --shadow: 0 1px 2px rgba(29, 36, 51, 0.06), 0 4px 16px rgba(29, 36, 51, 0.06);
 }
 @media (prefers-color-scheme: dark) {
@@ -15,7 +15,7 @@
     --accent: #4fd1c0; --accent-dark: #8de3d7; --accent-tint: #173431;
     --due: #f5b14c; --due-tint: #3a2a12; --paused: #9aa3ad; --paused-tint: #252c31;
     --ok-bg: #173323; --ok: #8fd6a6; --err-bg: #3a1c18; --err: #f2a093;
-    --tomorrow: #dc9cec; --tomorrow-tint: #38203f; --week: #8ab8f8; --week-tint: #1a2c47; --far: #9aa7b2;
+    --tomorrow: #f48fb8; --tomorrow-tint: #3f1c2c; --week: #8ab8f8; --week-tint: #1a2c47; --far: #bda4f5; --far-tint: #2c2348;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.25);
   }
 }
@@ -101,6 +101,7 @@ button.pw-eye:hover { background: var(--accent-tint); color: var(--fg); border-c
 button.pw-eye svg { width: 20px; height: 20px; }
 .every { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .every input { margin: 0; }
+.remind-every { margin: 0 0 12px; }
 textarea { resize: vertical; }
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px 4px; margin: 0 0 14px; }
@@ -133,21 +134,13 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .tasks { list-style: none; margin: 0 0 20px; padding: 0; display: grid; gap: 8px; }
 .task { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px 16px; padding: 10px 14px;
   background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--accent); border-radius: 8px; box-shadow: var(--shadow); }
-.task.due, .task.overdue { border-left-color: var(--due); background: linear-gradient(90deg, var(--due-tint), var(--card) 40%); }
-/* How far off a task is (tasks.Horizon): the row's stripe and a chip. */
-.task.in-today { border-left-color: var(--due); }
-.task.in-tomorrow { border-left-color: var(--tomorrow); }
-.task.in-week { border-left-color: var(--week); }
+/* How far off a task is (tasks.Horizon): the row's background and stripe. */
+.task.in-today { border-left-color: var(--due); background: var(--due-tint); }
+.task.in-tomorrow { border-left-color: var(--tomorrow); background: var(--tomorrow-tint); }
+.task.in-week { border-left-color: var(--week); background: var(--week-tint); }
 .task.in-month { border-left-color: var(--accent); }
 .task.in-later { border-left-color: var(--line); }
-.task.in-far { border-left-color: var(--far); }
-.hz { display: inline-block; padding: 0 8px; border: 1px solid transparent; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
-.hz-today { background: var(--due-tint); color: var(--due); }
-.hz-tomorrow { background: var(--tomorrow-tint); color: var(--tomorrow); }
-.hz-week { background: var(--week-tint); color: var(--week); }
-.hz-month { background: var(--accent-tint); color: var(--accent-dark); }
-.hz-later { border-color: var(--line); color: var(--muted); }
-.hz-far { background: var(--far); color: var(--card); }
+.task.in-far { border-left-color: var(--far); background: var(--far-tint); }
 .task.paused, .task.finished { border-left-color: var(--paused); opacity: 0.8; }
 .task.done-today { border-left-color: var(--paused); }
 .task.done-today .title { font-weight: 400; color: var(--muted); text-decoration: line-through; }

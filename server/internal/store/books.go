@@ -44,9 +44,9 @@ type Recipe struct {
 	Title    string
 	Notes    string
 	// Rule has no Start.
-	Rule                  schedule.Rule
-	ReminderMax           int
-	ReminderIntervalHours int
+	Rule                    schedule.Rule
+	ReminderMax             int
+	ReminderIntervalMinutes int
 	// TaskID is the task this recipe was copied from or made into; nil
 	// when there is none (never made, or deleted since).
 	TaskID *int64
@@ -180,7 +180,7 @@ func (s *Store) DeleteBook(id int64) error {
 }
 
 const recipeCols = `r.id, r.book_id, r.position, r.title, r.notes, r.repeat, r.every, r.weekdays, r.month_day, r.month,
-	r.time_of_day, r.reminder_max, r.reminder_interval_hours, t.id, COALESCE(t.owner_id, 0), t.family_id,
+	r.time_of_day, r.reminder_max, r.reminder_interval_minutes, t.id, COALESCE(t.owner_id, 0), t.family_id,
 	COALESCE(t.paused, 0), t.id IS NOT NULL AND t.due_at IS NULL, t.paused_until, COALESCE(t.timezone, '')`
 
 const recipeFrom = ` FROM recipes r LEFT JOIN tasks t ON t.id = r.task_id `
@@ -191,7 +191,7 @@ func scanRecipe(row scanner) (Recipe, error) {
 	var month int
 	var task, family, pausedUntil sql.NullInt64
 	err := row.Scan(&r.ID, &r.BookID, &r.Position, &r.Title, &r.Notes, &repeat, &r.Rule.Every, &r.Rule.Weekdays,
-		&r.Rule.MonthDay, &month, &r.Rule.TimeOfDay, &r.ReminderMax, &r.ReminderIntervalHours,
+		&r.Rule.MonthDay, &month, &r.Rule.TimeOfDay, &r.ReminderMax, &r.ReminderIntervalMinutes,
 		&task, &r.TaskOwnerID, &family, &r.TaskPaused, &r.TaskFinished, &pausedUntil, &r.TaskTimezone)
 	if err != nil {
 		return Recipe{}, notFound(err)
@@ -244,9 +244,9 @@ func insertRecipe(tx *sql.Tx, r Recipe, now time.Time) (int64, error) {
 		return 0, ErrRecipeExists
 	}
 	res, err := tx.Exec(`INSERT INTO recipes (book_id, task_id, position, title, notes, repeat, every, weekdays, month_day,
-		month, time_of_day, reminder_max, reminder_interval_hours, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		month, time_of_day, reminder_max, reminder_interval_minutes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.BookID, idPtr(r.TaskID), last+1, r.Title, r.Notes, string(r.Rule.Repeat), r.Rule.Every, r.Rule.Weekdays,
-		r.Rule.MonthDay, int(r.Rule.Month), r.Rule.TimeOfDay, r.ReminderMax, r.ReminderIntervalHours, ms(now))
+		r.Rule.MonthDay, int(r.Rule.Month), r.Rule.TimeOfDay, r.ReminderMax, r.ReminderIntervalMinutes, ms(now))
 	if isUnique(err) {
 		return 0, ErrRecipeExists
 	}

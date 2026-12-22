@@ -136,7 +136,8 @@ export type NewTaskPrefs = {
   time?: string;
   timezone?: string;
   reminder_max?: number;
-  reminder_interval_hours?: number;
+  reminder_interval_minutes?: number;
+  reminder_interval_hours?: number; // saved by versions before 0.3.1
   paused?: boolean;
 };
 

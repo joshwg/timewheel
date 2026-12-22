@@ -25,12 +25,12 @@ type Task struct {
 	Rule       schedule.Rule
 	Timezone   string
 	// ReminderMax is how many follow-up reminders an occurrence gets if it
-	// isn't done, ReminderIntervalHours apart.
-	ReminderMax           int
-	ReminderIntervalHours int
-	State                 TaskState
-	CreatedAt             time.Time
-	UpdatedAt             time.Time
+	// isn't done, ReminderIntervalMinutes apart.
+	ReminderMax             int
+	ReminderIntervalMinutes int
+	State                   TaskState
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
 
 	// Joined for display.
 	OwnerName    string
@@ -79,7 +79,7 @@ func (st TaskState) Equal(o TaskState) bool {
 
 const taskCols = `t.id, t.owner_id, t.family_id, t.assignee_id, t.title, t.notes,
 	t.repeat, t.every, t.weekdays, t.month_day, t.month, t.time_of_day, t.start_date, t.timezone,
-	t.reminder_max, t.reminder_interval_hours, t.paused, t.due_at, t.notified_at, t.reminders_sent, t.last_notified_at,
+	t.reminder_max, t.reminder_interval_minutes, t.paused, t.due_at, t.notified_at, t.reminders_sent, t.last_notified_at,
 	t.hold_until, t.paused_until, t.created_at, t.updated_at,
 	COALESCE(NULLIF(o.display_name, ''), o.username), COALESCE(NULLIF(a.display_name, ''), a.username, ''), COALESCE(f.name, '')`
 
@@ -93,7 +93,7 @@ func scanTask(row scanner) (Task, error) {
 	var month, created, updated int64
 	err := row.Scan(&t.ID, &t.OwnerID, &family, &assignee, &t.Title, &t.Notes,
 		&repeat, &t.Rule.Every, &t.Rule.Weekdays, &t.Rule.MonthDay, &month, &t.Rule.TimeOfDay, &start, &t.Timezone,
-		&t.ReminderMax, &t.ReminderIntervalHours, &t.State.Paused, &due, &notified, &t.State.RemindersSent, &last,
+		&t.ReminderMax, &t.ReminderIntervalMinutes, &t.State.Paused, &due, &notified, &t.State.RemindersSent, &last,
 		&hold, &pausedUntil, &created, &updated, &t.OwnerName, &t.AssigneeName, &t.FamilyName)
 	if err != nil {
 		return Task{}, notFound(err)
@@ -207,11 +207,11 @@ func (s *Store) CreateTask(t Task, by int64, now time.Time) (int64, error) {
 // insertTask adds a task and its "created" event inside a transaction.
 func insertTask(tx *sql.Tx, t Task, by int64, now time.Time) (int64, error) {
 	res, err := tx.Exec(`INSERT INTO tasks (owner_id, family_id, assignee_id, title, notes, repeat, every, weekdays, month_day,
-			month, time_of_day, start_date, timezone, reminder_max, reminder_interval_hours, paused, due_at, created_at, updated_at)
+			month, time_of_day, start_date, timezone, reminder_max, reminder_interval_minutes, paused, due_at, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		t.OwnerID, idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
 		t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
-		t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), ms(now), ms(now))
+		t.ReminderMax, t.ReminderIntervalMinutes, t.State.Paused, msPtr(t.State.DueAt), ms(now), ms(now))
 	if err != nil {
 		return 0, err
 	}
@@ -228,11 +228,11 @@ func (s *Store) UpdateTask(t Task, by int64, now time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		err := affected(tx.Exec(`UPDATE tasks SET family_id = ?, assignee_id = ?, title = ?, notes = ?, repeat = ?, every = ?,
 			weekdays = ?, month_day = ?, month = ?, time_of_day = ?, start_date = ?, timezone = ?, reminder_max = ?,
-			reminder_interval_hours = ?, paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
+			reminder_interval_minutes = ?, paused = ?, due_at = ?, notified_at = ?, reminders_sent = ?, last_notified_at = ?,
 			hold_until = ?, paused_until = ?, updated_at = ? WHERE id = ?`,
 			idPtr(t.FamilyID), idPtr(t.AssigneeID), t.Title, t.Notes, string(t.Rule.Repeat), t.Rule.Every,
 			t.Rule.Weekdays, t.Rule.MonthDay, int(t.Rule.Month), t.Rule.TimeOfDay, t.Rule.Start.String(), t.Timezone,
-			t.ReminderMax, t.ReminderIntervalHours, t.State.Paused, msPtr(t.State.DueAt), msPtr(t.State.NotifiedAt),
+			t.ReminderMax, t.ReminderIntervalMinutes, t.State.Paused, msPtr(t.State.DueAt), msPtr(t.State.NotifiedAt),
 			t.State.RemindersSent, msPtr(t.State.LastNotifiedAt), msPtr(t.State.HoldUntil), msPtr(t.State.PausedUntil), ms(now), t.ID))
 		if err != nil {
 			return err

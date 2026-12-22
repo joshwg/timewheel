@@ -82,10 +82,10 @@ coming up, soonest first, with a **Pause…** menu on each), and **Things I
 Did Today**. Paused and finished tasks aren't on it.
 
 Tasks are colour-coded by how far off they are, here, on Task Admin and in
-the app, with a coloured edge and a label: **Today** (amber; overdue too),
-**Tomorrow** (purple), **This week** (blue, the next 7 days), **This month**
-(teal, the next month), **Later** (plain, up to 3 months) and **Far away**
-(grey, more than 3 months).
+the app, by the row's background: **today** amber (overdue too), **tomorrow**
+pink, **this week** (the next 7 days) light blue, and **far away** (more than 3
+months) light purple. The rest are plain, with a teal edge if they are within a
+month.
 
 ## The Task Admin page
 
@@ -163,6 +163,10 @@ or the last day) or `years`, at a time of day in a time zone.
 A new task's form starts from the schedule (all but the start date),
 reminder and paused settings you last used. They are remembered as you
 change them, per person, in that browser or on that phone.
+
+If nobody marks a due task done, up to 10 more reminders follow, 5 to 500
+minutes apart (in steps of 5), 1 to 200 hours, or 1 to 365 days. For a
+repeating task, only as many as fit before it comes round again.
 
 The time of day is chosen from a list in 15-minute steps (00:00 to 23:45).
 A time between the steps, such as one set through the API, stays listed for

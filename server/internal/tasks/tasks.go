@@ -6,7 +6,7 @@
 //
 // An occurrence's life: upcoming (DueAt set, NotifiedAt nil) → due (the
 // loop announced it: NotifiedAt set, follow-up reminders every
-// ReminderIntervalHours up to ReminderMax) → done or skipped by a person,
+// ReminderIntervalMinutes up to ReminderMax) → done or skipped by a person,
 // or missed when the next occurrence comes round or the reminders run out
 // (one interval after the last), whichever is first; then the people it is
 // for are told, and it moves on to the next occurrence. A person may also
@@ -117,8 +117,13 @@ type Input struct {
 	// otherwise a shared task notifies the whole family, a private one its owner.
 	AssigneeID  int64 `json:"assignee_id"`
 	ReminderMax int   `json:"reminder_max"`
-	ReminderHrs int   `json:"reminder_interval_hours"`
-	Paused      bool  `json:"paused"`
+	// ReminderMins is the time between follow-ups in minutes, 0 for a day
+	// (see ValidInterval). ReminderHrs is the same in whole hours, rounded
+	// up, for app versions before 0.3.1, which know only that one: see
+	// intervalMinutes for which counts.
+	ReminderMins int  `json:"reminder_interval_minutes"`
+	ReminderHrs  int  `json:"reminder_interval_hours,omitempty"`
+	Paused       bool `json:"paused"`
 }
 
 // InputFor is the input that would recreate t, for filling in its edit form.
@@ -127,7 +132,7 @@ func InputFor(t store.Task) Input {
 		Title: t.Title, Notes: t.Notes, Repeat: string(t.Rule.Repeat), Every: t.Rule.Every,
 		MonthDay: t.Rule.MonthDay, Month: int(t.Rule.Month), Time: fmt.Sprintf("%02d:%02d", t.Rule.TimeOfDay/60, t.Rule.TimeOfDay%60),
 		Start: t.Rule.Start.String(), Timezone: t.Timezone, Shared: t.FamilyID != nil,
-		ReminderMax: t.ReminderMax, ReminderHrs: t.ReminderIntervalHours, Paused: t.State.Paused,
+		ReminderMax: t.ReminderMax, ReminderMins: t.ReminderIntervalMinutes, ReminderHrs: hoursUp(t.ReminderIntervalMinutes), Paused: t.State.Paused,
 	}
 	for d := range 7 {
 		if t.Rule.Weekdays&(1<<d) != 0 {
@@ -146,7 +151,7 @@ func DefaultInput(u store.User, now time.Time) Input {
 	loc := loadLocation(u.Timezone)
 	return Input{Repeat: "weekly", Every: 1, Weekdays: []int{int(now.In(loc).Weekday())}, Time: "09:00",
 		Start: schedule.DateOf(now.In(loc)).String(), Timezone: u.Timezone, Shared: u.FamilyID != nil,
-		ReminderMax: 3, ReminderHrs: 24}
+		ReminderMax: 3, ReminderMins: 24 * 60}
 }
 
 // loadLocation returns the named zone, or UTC when it is unknown (it was
@@ -233,16 +238,14 @@ func (s *Service) build(u store.User, in Input, t *store.Task) error {
 	if in.ReminderMax < 0 || in.ReminderMax > config.ReminderMaxCount {
 		return invalid("follow-up reminders must be between 0 and %d", config.ReminderMaxCount)
 	}
-	t.ReminderIntervalHours = in.ReminderHrs
-	if t.ReminderIntervalHours == 0 {
-		t.ReminderIntervalHours = 24
-	}
-	if t.ReminderIntervalHours < config.ReminderMinIntervalHours || t.ReminderIntervalHours > config.ReminderMaxIntervalHours {
-		return invalid("hours between reminders must be between %d and %d", config.ReminderMinIntervalHours, config.ReminderMaxIntervalHours)
+	t.ReminderIntervalMinutes = intervalMinutes(in.ReminderMins, in.ReminderHrs)
+	if !ValidInterval(t.ReminderIntervalMinutes) {
+		return invalid("the time between reminders must be %d to %d minutes in steps of %d, 1 to %d hours, or 1 to %d days",
+			config.ReminderMinutesStep, config.ReminderMinutesMax, config.ReminderMinutesStep, config.ReminderHoursMax, config.ReminderDaysMax)
 	}
 	// The follow-ups must fit before the next occurrence (the forms warn
 	// when they cut the count down; the API cuts it quietly).
-	t.ReminderMax = min(in.ReminderMax, MaxReminders(r, t.ReminderIntervalHours))
+	t.ReminderMax = min(in.ReminderMax, MaxReminders(r, t.ReminderIntervalMinutes))
 
 	// Sharing and assignment. An edit by a family member keeps the task's
 	// family; a new or private task uses the editor's.
@@ -373,17 +376,77 @@ func (s *Service) Delete(u store.User, id int64) error {
 	return nil
 }
 
-// MaxReminders is the most follow-up reminders, hours apart, that fit
+const minutesPerDay = 24 * 60
+
+// ValidInterval reports whether follow-ups can be m minutes apart: whether
+// it is an allowed number of minutes, hours or days.
+func ValidInterval(m int) bool {
+	return m > 0 && (m%config.ReminderMinutesStep == 0 && m <= config.ReminderMinutesMax ||
+		m%60 == 0 && m/60 <= config.ReminderHoursMax ||
+		m%minutesPerDay == 0 && m/minutesPerDay <= config.ReminderDaysMax)
+}
+
+// SplitInterval writes m minutes in the largest unit that holds it whole:
+// 1440 is 1 "days", 90 is 90 "minutes". The forms show it so.
+func SplitInterval(m int) (count int, unit string) {
+	switch {
+	case m > 0 && m%minutesPerDay == 0:
+		return m / minutesPerDay, "days"
+	case m > 0 && m%60 == 0:
+		return m / 60, "hours"
+	}
+	return m, "minutes"
+}
+
+// JoinInterval is the reverse of SplitInterval; 0 for an unknown unit.
+func JoinInterval(count int, unit string) int {
+	switch unit {
+	case "minutes":
+		return count
+	case "hours":
+		return count * 60
+	case "days":
+		return count * minutesPerDay
+	}
+	return 0
+}
+
+// IntervalText follows "every": "5 minutes", "hour", "2 days".
+func IntervalText(m int) string {
+	n, unit := SplitInterval(m)
+	if n == 1 {
+		return strings.TrimSuffix(unit, "s")
+	}
+	return fmt.Sprintf("%d %s", n, unit)
+}
+
+func hoursUp(minutes int) int { return (minutes + 59) / 60 }
+
+// intervalMinutes settles the time between follow-ups from an input's two
+// fields. App versions before 0.3.1 change only the hours, and send the
+// minutes back as they got them: so when the two disagree the hours are
+// what the user chose. 0 in both means a day.
+func intervalMinutes(minutes, hours int) int {
+	if hours != 0 && hours != hoursUp(minutes) {
+		return hours * 60
+	}
+	if minutes == 0 {
+		return minutesPerDay
+	}
+	return minutes
+}
+
+// MaxReminders is the most follow-up reminders, minutes apart, that fit
 // before r's next occurrence: all of them within the shortest gap between
 // occurrences less an hour (so a daily task can be reminded 3 times every
 // 6 hours, not 4). A one-time task is held only by config.ReminderMaxCount.
 // app.js and app/src/reminders.ts work it out the same way.
-func MaxReminders(r schedule.Rule, hours int) int {
+func MaxReminders(r schedule.Rule, minutes int) int {
 	gap, ok := r.ShortestGapHours()
-	if !ok || hours <= 0 {
+	if !ok || minutes <= 0 {
 		return config.ReminderMaxCount
 	}
-	return min(config.ReminderMaxCount, max(gap-1, 0)/hours)
+	return min(config.ReminderMaxCount, max(gap-1, 0)*60/minutes)
 }
 
 // ---- acting on occurrences ----
@@ -935,7 +998,7 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 		st = store.TaskState{DueAt: &due}
 	} else if !held && t.ReminderMax > 0 && t.Rule.Repeat != schedule.Once &&
 		st.NotifiedAt != nil && st.RemindersSent >= t.ReminderMax &&
-		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalHours)*time.Hour)) {
+		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalMinutes)*time.Minute)) {
 		// Its follow-ups have run out: missed, and on to the next
 		// occurrence. A task with no follow-ups stays due until the next
 		// occurrence comes round, and a one-time task until it is done.
@@ -956,7 +1019,7 @@ func (s *Service) step(ctx context.Context, t store.Task, now time.Time) error {
 		kind = store.EventNotified
 		st.NotifiedAt, st.LastNotifiedAt, st.RemindersSent = &now, &now, 0
 	case st.NotifiedAt != nil && st.RemindersSent < t.ReminderMax &&
-		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalHours)*time.Hour)):
+		!now.Before(st.LastNotifiedAt.Add(time.Duration(t.ReminderIntervalMinutes)*time.Minute)):
 		kind = store.EventReminded
 		st.LastNotifiedAt = &now
 		st.RemindersSent++

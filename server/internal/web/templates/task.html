@@ -11,9 +11,9 @@
   <dl class="facts">
     <dt>Schedule</dt><dd>{{describe $t}} <small class="hint">({{$t.Timezone}})</small></dd>
     <dt>{{if eq $s "due"}}Due since{{else}}Next due{{end}}</dt>
-    <dd>{{if $t.State.DueAt}}{{when $t.State.DueAt $t.Timezone}} <small class="hint">{{relative $t.State.DueAt}}</small> {{template "horizon" (horizon $t .Now)}}{{else}}—{{end}}</dd>
+    <dd>{{if $t.State.DueAt}}{{when $t.State.DueAt $t.Timezone}} <small class="hint">{{relative $t.State.DueAt}}</small>{{else}}—{{end}}</dd>
     <dt>Reminders</dt>
-    <dd>{{if $t.ReminderMax}}Up to {{$t.ReminderMax}} more, every {{$t.ReminderIntervalHours}} h, until done{{if $t.State.NotifiedAt}} ({{$t.State.RemindersSent}} sent){{end}}{{else}}Just the one notification{{end}}</dd>
+    <dd>{{if $t.ReminderMax}}Up to {{$t.ReminderMax}} more, every {{intervalText $t.ReminderIntervalMinutes}}, until done{{if $t.State.NotifiedAt}} ({{$t.State.RemindersSent}} sent){{end}}{{else}}Just the one notification{{end}}</dd>
     <dt>Who</dt>
     <dd>{{if $t.FamilyID}}Shared with {{$t.FamilyName}}{{if $t.AssigneeName}}, assigned to <strong>{{$t.AssigneeName}}</strong>{{else}}, everyone is notified{{end}}{{else}}Private{{end}} · created by {{$t.OwnerName}}</dd>
   </dl>

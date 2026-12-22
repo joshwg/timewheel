@@ -226,41 +226,22 @@ const styles = StyleSheet.create({
   headerRight: { flexDirection: 'row', alignItems: 'center' },
 });
 
-// How far off a task is, as the website shows it: a stripe colour, and a
-// chip with the words.
-const HORIZONS: Record<Horizon, { label: string; stripe: keyof Theme; bg?: keyof Theme; fg: keyof Theme }> = {
-  today: { label: 'Today', stripe: 'due', bg: 'dueTint', fg: 'due' },
-  tomorrow: { label: 'Tomorrow', stripe: 'tomorrow', bg: 'tomorrowTint', fg: 'tomorrow' },
-  week: { label: 'This week', stripe: 'week', bg: 'weekTint', fg: 'week' },
-  month: { label: 'This month', stripe: 'accent', bg: 'accentTint', fg: 'accent' },
-  later: { label: 'Later', stripe: 'line', fg: 'muted' },
-  far: { label: 'Far away', stripe: 'far', bg: 'far', fg: 'card' },
+// How far off a task is, as the website shows it: the colours of a row's
+// left edge and background.
+const HORIZONS: Record<Horizon, { stripe: keyof Theme; tint: keyof Theme }> = {
+  today: { stripe: 'due', tint: 'dueTint' },
+  tomorrow: { stripe: 'tomorrow', tint: 'tomorrowTint' },
+  week: { stripe: 'week', tint: 'weekTint' },
+  month: { stripe: 'accent', tint: 'card' },
+  later: { stripe: 'line', tint: 'card' },
+  far: { stripe: 'far', tint: 'farTint' },
 };
 
-// stripeColor is the colour of a task row's left edge.
-export function stripeColor(t: Theme, task: Pick<Task, 'status' | 'horizon'>): string {
+// rowColors are the edge and background of a task's row (from its status
+// alone when the server is too old to say how far off it is).
+export function rowColors(t: Theme, task: Pick<Task, 'status' | 'horizon'>): { borderLeftColor: string; backgroundColor: string } {
   const h = task.horizon ? HORIZONS[task.horizon] : undefined;
-  return h ? (t[h.stripe] as string) : statusColor(t, task.status);
-}
-
-export function HorizonChip({ horizon }: { horizon?: Horizon | '' }) {
-  const t = useTheme();
-  const h = horizon ? HORIZONS[horizon] : undefined;
-  if (!h) return null;
-  return (
-    <View
-      style={{
-        alignSelf: 'flex-start',
-        marginTop: 4,
-        paddingHorizontal: 8,
-        paddingVertical: 1,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: h.bg ? 'transparent' : t.line,
-        backgroundColor: h.bg ? (t[h.bg] as string) : 'transparent',
-      }}
-    >
-      <Text style={{ color: t[h.fg] as string, fontSize: 12, fontWeight: '600' }}>{h.label}</Text>
-    </View>
-  );
+  if (h) return { borderLeftColor: t[h.stripe] as string, backgroundColor: t[h.tint] as string };
+  const due = task.status === 'due' || task.status === 'overdue';
+  return { borderLeftColor: statusColor(t, task.status), backgroundColor: due ? t.dueTint : t.card };
 }

@@ -617,10 +617,14 @@ var funcs = template.FuncMap{
 		}
 		return relative(time.Until(*t))
 	},
-	"date":         func(t time.Time) string { return t.Format("2006-01-02") },
-	"status":       func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
-	"horizon":      tasks.Horizon,
-	"horizonLabel": func(h string) string { return tasks.HorizonLabels[h] },
+	"date":    func(t time.Time) string { return t.Format("2006-01-02") },
+	"status":  func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
+	"horizon": tasks.Horizon,
+	// intervalCount and intervalUnit fill in the task form's time between
+	// reminders; intervalText follows "every" ("5 minutes", "day").
+	"intervalCount": func(m int) int { n, _ := tasks.SplitInterval(m); return n },
+	"intervalUnit":  func(m int) string { _, u := tasks.SplitInterval(m); return u },
+	"intervalText":  tasks.IntervalText,
 	"canPostpone": func(t store.Task, now time.Time) bool {
 		_, ok := tasks.PostponeTo(t, now)
 		return ok

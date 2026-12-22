@@ -408,19 +408,19 @@ func readInput(r *http.Request) tasks.Input {
 		return n
 	}
 	in := tasks.Input{
-		Title:       r.PostFormValue("title"),
-		Notes:       r.PostFormValue("notes"),
-		Repeat:      r.PostFormValue("repeat"),
-		Every:       num("every"),
-		MonthDay:    num("month_day"),
-		Month:       num("month"),
-		Time:        r.PostFormValue("time"),
-		Start:       r.PostFormValue("start"),
-		Timezone:    r.PostFormValue("timezone"),
-		Shared:      r.PostFormValue("shared") == "1",
-		ReminderMax: num("reminder_max"),
-		ReminderHrs: num("reminder_hours"),
-		Paused:      r.PostFormValue("paused") == "1",
+		Title:        r.PostFormValue("title"),
+		Notes:        r.PostFormValue("notes"),
+		Repeat:       r.PostFormValue("repeat"),
+		Every:        num("every"),
+		MonthDay:     num("month_day"),
+		Month:        num("month"),
+		Time:         r.PostFormValue("time"),
+		Start:        r.PostFormValue("start"),
+		Timezone:     r.PostFormValue("timezone"),
+		Shared:       r.PostFormValue("shared") == "1",
+		ReminderMax:  num("reminder_max"),
+		ReminderMins: tasks.JoinInterval(num("reminder_every"), r.PostFormValue("reminder_unit")),
+		Paused:       r.PostFormValue("paused") == "1",
 	}
 	in.AssigneeID, _ = strconv.ParseInt(r.PostFormValue("assignee"), 10, 64)
 	for _, v := range r.PostForm["weekday"] {

@@ -8,7 +8,6 @@
   <span class="when">
     {{$s := status .T .Now}}
     {{if eq $s "paused"}}Paused{{with .T.State.PausedUntil}} until {{untilDay . $.T.Timezone}}{{end}}{{else if eq $s "finished"}}Finished{{else}}
-    {{template "horizon" (horizon .T .Now)}}
     <time title="{{when .T.State.DueAt .T.Timezone}}">{{relative .T.State.DueAt}}</time>
     <small>{{when .T.State.DueAt .T.Timezone}}</small>{{end}}
   </span>

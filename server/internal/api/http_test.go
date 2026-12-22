@@ -153,7 +153,7 @@ func TestWebsitePages(t *testing.T) {
 	ann := e.browser("ann")
 	res, _ = ann.PostForm(e.srv.URL+"/tasks", url.Values{"title": {"Change filter"}, "repeat": {"monthly"},
 		"every": {"3"}, "month_day": {"1"}, "time": {"09:00"}, "start": {"2027-01-01"}, "timezone": {"America/Denver"},
-		"shared": {"1"}, "reminder_max": {"2"}, "reminder_hours": {"24"}})
+		"shared": {"1"}, "reminder_max": {"2"}, "reminder_every": {"24"}, "reminder_unit": {"hours"}})
 	if res.StatusCode != http.StatusSeeOther {
 		b, _ := io.ReadAll(res.Body)
 		t.Fatalf("create task: %s %s", res.Status, b)
@@ -415,7 +415,7 @@ func TestRecipeBooks(t *testing.T) {
 		return res, string(b)
 	}
 	res, body := post(ann, "/tasks", url.Values{"title": {"Skim pool"}, "repeat": {"daily"}, "time": {"09:00"},
-		"timezone": {"America/Denver"}, "reminder_hours": {"24"}})
+		"timezone": {"America/Denver"}, "reminder_every": {"24"}, "reminder_unit": {"hours"}})
 	if res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("create task: %s %s", res.Status, body)
 	}
@@ -629,7 +629,7 @@ func TestAdminActsForUser(t *testing.T) {
 		}
 	}
 	res := post(admin, "/tasks", url.Values{"for": {"2"}, "title": {"Water plants"}, "repeat": {"daily"}, "time": {"08:00"},
-		"shared": {"1"}, "reminder_hours": {"24"}})
+		"shared": {"1"}, "reminder_every": {"24"}, "reminder_unit": {"hours"}})
 	taskPath := strings.SplitN(res.Header.Get("Location"), "?", 2)[0]
 	id, _ := strconv.ParseInt(strings.TrimPrefix(taskPath, "/tasks/"), 10, 64)
 	task, _ := e.st.Task(id)
@@ -644,7 +644,7 @@ func TestAdminActsForUser(t *testing.T) {
 		t.Fatalf("edit form doesn't say whose task it is:\n%s", b)
 	}
 	post(admin, taskPath, url.Values{"title": {"Water the plants"}, "repeat": {"daily"}, "time": {"08:00"}, "shared": {"1"},
-		"reminder_hours": {"24"}})
+		"reminder_every": {"24"}, "reminder_unit": {"hours"}})
 	if task, _ = e.st.Task(id); task.Title != "Water the plants" || task.FamilyID == nil {
 		t.Fatalf("edited task = %+v", task)
 	}
@@ -1215,7 +1215,7 @@ func TestTitlesAndEmoji(t *testing.T) {
 	}
 	water, notes := "🌱 Water the plants 💧", "Use the 🚿 can 👨‍👩‍👧 👍🏽"
 	task := url.Values{"title": {water}, "notes": {notes}, "repeat": {"daily"}, "time": {"09:00"},
-		"timezone": {"America/Denver"}, "reminder_hours": {"24"}, "shared": {"1"}}
+		"timezone": {"America/Denver"}, "reminder_every": {"24"}, "reminder_unit": {"hours"}, "shared": {"1"}}
 	res, body := post(ann, "/tasks", task)
 	if res.StatusCode != http.StatusSeeOther {
 		t.Fatalf("create: %s %s", res.Status, body)

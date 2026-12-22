@@ -59,7 +59,12 @@
     <p class="hint">You're notified when it comes due. If nobody marks it done, remind again:</p>
     <div class="row wrap">
       <label class="inline">Up to <input name="reminder_max" type="number" min="0" max="10" value="{{$in.ReminderMax}}"> more times</label>
-      <label class="inline">every <input name="reminder_hours" type="number" min="1" max="168" value="{{$in.ReminderHrs}}"> hours</label>
+      <span class="every remind-every">every
+        <input name="reminder_every" type="number" min="1" max="500" required value="{{intervalCount $in.ReminderMins}}" aria-label="Time between reminders">
+        <select name="reminder_unit" aria-label="Minutes, hours or days">
+          {{$unit := intervalUnit $in.ReminderMins}}
+          {{range $u := (list "minutes" "hours" "days")}}<option{{if eq $u $unit}} selected{{end}}>{{$u}}</option>{{end}}
+        </select></span>
     </div>
     <p class="warn-note" data-reminder-warn role="status" hidden></p>
     <p class="hint">If it's still not done one interval after the last reminder, or when the next one comes round, it's marked missed and everyone it's for is told. With no reminders it stays due until the next one comes round; a one-time task stays due until it's done.</p>

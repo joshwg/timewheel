@@ -225,7 +225,7 @@ func recipeFrom(t store.Task, book int64) store.Recipe {
 	rule := t.Rule
 	rule.Start = schedule.Date{}
 	return store.Recipe{BookID: book, Title: t.Title, Notes: t.Notes, Rule: rule,
-		ReminderMax: t.ReminderMax, ReminderIntervalHours: t.ReminderIntervalHours}
+		ReminderMax: t.ReminderMax, ReminderIntervalMinutes: t.ReminderIntervalMinutes}
 }
 
 // AddTask copies a task u can see into a book u can change, linked to
@@ -508,7 +508,7 @@ func (s *Service) taskFromRecipe(u store.User, r store.Recipe, paused bool) (sto
 func recipeInput(r store.Recipe) Input {
 	in := Input{Title: r.Title, Notes: r.Notes, Repeat: string(r.Rule.Repeat), Every: r.Rule.Every,
 		MonthDay: r.Rule.MonthDay, Month: int(r.Rule.Month), Time: fmt.Sprintf("%02d:%02d", r.Rule.TimeOfDay/60, r.Rule.TimeOfDay%60),
-		ReminderMax: r.ReminderMax, ReminderHrs: r.ReminderIntervalHours}
+		ReminderMax: r.ReminderMax, ReminderMins: r.ReminderIntervalMinutes, ReminderHrs: hoursUp(r.ReminderIntervalMinutes)}
 	for d := range 7 {
 		if r.Rule.Weekdays&(1<<d) != 0 {
 			in.Weekdays = append(in.Weekdays, d)
@@ -543,7 +543,10 @@ type RecipeFile struct {
 	Month       int    `json:"month"`
 	Time        string `json:"time"`
 	ReminderMax int    `json:"reminder_max"`
-	ReminderHrs int    `json:"reminder_interval_hours"`
+	// The time between reminders, as in Input: files from before 0.3.1 have
+	// only the hours, and servers from before it read only those.
+	ReminderMins int `json:"reminder_interval_minutes"`
+	ReminderHrs  int `json:"reminder_interval_hours"`
 }
 
 // ExportBook returns a book u can see, with all its recipes, as a file.
@@ -564,7 +567,7 @@ func (s *Service) ExportBook(u store.User, id int64) (BookFile, error) {
 		}
 		f.Recipes = append(f.Recipes, RecipeFile{Title: in.Title, Notes: in.Notes, Repeat: in.Repeat, Every: in.Every,
 			Weekdays: in.Weekdays, MonthDay: in.MonthDay, Month: in.Month, Time: in.Time,
-			ReminderMax: in.ReminderMax, ReminderHrs: in.ReminderHrs})
+			ReminderMax: in.ReminderMax, ReminderMins: in.ReminderMins, ReminderHrs: in.ReminderHrs})
 	}
 	return f, nil
 }
@@ -597,7 +600,7 @@ func (s *Service) ImportFile(u store.User, f BookFile) (int64, error) {
 	for i, rf := range f.Recipes {
 		// Check and normalise the recipe as a task: the same rules apply.
 		probe := Input{Title: rf.Title, Notes: rf.Notes, Repeat: rf.Repeat, Every: rf.Every, Weekdays: rf.Weekdays,
-			MonthDay: rf.MonthDay, Month: rf.Month, Time: rf.Time, ReminderMax: rf.ReminderMax, ReminderHrs: rf.ReminderHrs,
+			MonthDay: rf.MonthDay, Month: rf.Month, Time: rf.Time, ReminderMax: rf.ReminderMax, ReminderMins: rf.ReminderMins, ReminderHrs: rf.ReminderHrs,
 			Timezone: u.Timezone}
 		var t store.Task
 		if err := s.build(u, probe, &t); err != nil {

@@ -187,7 +187,7 @@
     // starts from them next time. data-restore is missing when the page
     // shows a failed create: it keeps what was sent.
     const key = form.dataset.remember;
-    const kept = ["repeat", "every", "time", "month", "month_day", "timezone", "reminder_max", "reminder_hours"];
+    const kept = ["repeat", "every", "time", "month", "month_day", "timezone", "reminder_max", "reminder_every", "reminder_unit"];
     let store = null;
     try { store = key && window.localStorage; } catch (_) { /* storage off */ }
     if (store) {
@@ -204,6 +204,8 @@
         let v = null;
         try { v = JSON.parse(store.getItem(key) || "null"); } catch (_) { v = null; }
         if (v) {
+          // Remembered before reminders could be minutes or days apart.
+          if (v.reminder_hours && !v.reminder_every) { v.reminder_every = v.reminder_hours; v.reminder_unit = "hours"; }
           kept.forEach(function (name) {
             const el = field(name);
             if (!el || typeof v[name] !== "string" || v[name] === "") return;
@@ -231,7 +233,65 @@
     // count asked for is kept, and comes back if the schedule changes so
     // that it fits again.
     const remMax = form.elements.namedItem("reminder_max");
-    const remHours = form.elements.namedItem("reminder_hours");
+    const remEvery = form.elements.namedItem("reminder_every");
+    const remUnit = form.elements.namedItem("reminder_unit");
+    // The counts each unit takes (tasks.ValidInterval on the server).
+    const LIMITS = { minutes: { min: 5, max: 500, step: 5 }, hours: { min: 1, max: 200, step: 1 }, days: { min: 1, max: 365, step: 1 } };
+    const UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 };
+    const unitLimits = function () { return LIMITS[remUnit.value] || LIMITS.hours; };
+    // stepped is the next allowed count above (dir 1) or below (-1) n,
+    // held to the unit's least and most.
+    const stepped = function (n, dir) {
+      const l = unitLimits();
+      const next = dir > 0 ? (Math.floor(n / l.step) + 1) * l.step : (Math.ceil(n / l.step) - 1) * l.step;
+      return Math.min(l.max, Math.max(l.min, next));
+    };
+    const setUnitLimits = function () {
+      const l = unitLimits();
+      remEvery.min = String(l.min);
+      remEvery.max = String(l.max);
+      remEvery.step = String(l.step);
+    };
+    // intervalText follows "every": "5 minutes", "hour", "2 days".
+    const intervalText = function () {
+      const n = Number(remEvery.value);
+      return n === 1 ? remUnit.value.replace(/s$/, "") : n + " " + remUnit.value;
+    };
+    if (remEvery && remUnit) {
+      setUnitLimits();
+      const tell = function () {
+        remEvery.dispatchEvent(new Event("input", { bubbles: true }));
+        remEvery.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      remEvery.addEventListener("keydown", function (e) {
+        if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.altKey || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        const next = String(stepped(Number(remEvery.value) || 0, e.key === "ArrowUp" ? 1 : -1));
+        if (next === remEvery.value) return;
+        remEvery.value = next;
+        tell();
+      });
+      // The field's own arrow buttons step by the same limits, but leave a
+      // typed count that is out of range where it is: hold it to the range,
+      // too big at once, too small when it's clicked or left.
+      remEvery.addEventListener("input", function () {
+        if (Number(remEvery.value) > unitLimits().max) remEvery.value = String(unitLimits().max);
+      });
+      const raise = function () {
+        if (remEvery.value === "" || Number(remEvery.value) >= unitLimits().min) return;
+        remEvery.value = String(unitLimits().min);
+        tell();
+      };
+      remEvery.addEventListener("click", raise);
+      remEvery.addEventListener("change", raise);
+      // Another unit keeps the count, moved to the nearest it allows.
+      remUnit.addEventListener("change", function () {
+        const l = unitLimits();
+        setUnitLimits();
+        const n = Number(remEvery.value);
+        if (n > 0) remEvery.value = String(Math.min(l.max, Math.max(l.min, Math.round(n / l.step) * l.step)));
+      });
+    }
     const remWarn = form.querySelector("[data-reminder-warn]");
     const countMax = remMax ? Number(remMax.getAttribute("max")) || 10 : 10;
     let wanted = remMax ? parseInt(remMax.value, 10) || 0 : 0;
@@ -263,11 +323,11 @@
       return d === 1 ? "a day" : d % 7 === 0 ? (d === 7 ? "a week" : d / 7 + " weeks") : d + " days";
     };
     const fitReminders = function () {
-      if (!remMax || !remHours) return;
-      const hours = parseInt(remHours.value, 10);
+      if (!remMax || !remEvery || !remUnit) return;
+      const minutes = Number(remEvery.value) * UNIT_MINUTES[remUnit.value];
       const gap = gapHours();
-      if (gap === null || !(hours > 0)) return; // wait for a number
-      const fits = gap ? Math.min(countMax, Math.floor(Math.max(gap - 1, 0) / hours)) : countMax;
+      if (gap === null || !(minutes > 0)) return; // wait for a number
+      const fits = gap ? Math.min(countMax, Math.floor(Math.max(gap - 1, 0) * 60 / minutes)) : countMax;
       remMax.max = String(fits);
       const want = Math.min(wanted, countMax);
       if (want <= fits) {
@@ -277,16 +337,16 @@
       }
       remMax.value = String(fits);
       remWarn.textContent = fits === 0
-        ? "Cut to no reminders: it comes round again in " + spanText(gap) + ", so a reminder every " + hours +
-          " hours wouldn't come before the next one. Use fewer hours between reminders to get some."
-        : "Cut from " + want + " to " + fits + " reminder" + (fits === 1 ? "" : "s") + ": " + fits + " every " + hours +
-          " hours is all that fits before it comes round again (in " + spanText(gap) + ").";
+        ? "Cut to no reminders: it comes round again in " + spanText(gap) + ", so a reminder every " + intervalText() +
+          " wouldn't come before the next one. Use less time between reminders to get some."
+        : "Cut from " + want + " to " + fits + " reminder" + (fits === 1 ? "" : "s") + ": " + fits + " every " + intervalText() +
+          " is all that fits before it comes round again (in " + spanText(gap) + ").";
       remWarn.hidden = false;
     };
     if (remMax) {
       remMax.addEventListener("change", function () { wanted = parseInt(remMax.value, 10) || 0; });
     }
-    ["repeat", "every", "reminder_max", "reminder_hours"].forEach(function (name) {
+    ["repeat", "every", "reminder_max", "reminder_every", "reminder_unit"].forEach(function (name) {
       const el = form.elements.namedItem(name);
       if (el) el.addEventListener("change", fitReminders);
     });

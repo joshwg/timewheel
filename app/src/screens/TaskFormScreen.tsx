@@ -8,7 +8,18 @@ import type { Api, Me, Repeat, TaskDetail, TaskInput } from '../api';
 import { deviceTimeZone, fromParts, isoDate, prettyDate } from '../format';
 import { loadNewTaskPrefs, type NewTaskPrefs, saveNewTaskPrefs } from '../storage';
 import { fold } from '../filters';
-import { cutNote, gapHours, maxReminders } from '../reminders';
+import {
+  cutNote,
+  gapHours,
+  type Interval,
+  intervalMinutes,
+  LIMITS,
+  maxReminders,
+  splitInterval,
+  stepInterval,
+  toUnit,
+  UNITS,
+} from '../reminders';
 import { useTheme } from '../theme';
 import { TimeSelect } from '../TimeSelect';
 import { Button, Card, Chip, ErrorText, Field, Header, Hint, Label } from '../ui';
@@ -41,7 +52,7 @@ export function newInput(me: Me | null): TaskInput {
     shared: !!me?.family,
     assignee_id: 0,
     reminder_max: 3,
-    reminder_interval_hours: 24,
+    reminder_interval_minutes: 24 * 60,
     paused: false,
   };
 }
@@ -57,7 +68,7 @@ function prefsOf(f: TaskInput): NewTaskPrefs {
     time: f.time,
     timezone: f.timezone,
     reminder_max: f.reminder_max,
-    reminder_interval_hours: f.reminder_interval_hours,
+    reminder_interval_minutes: f.reminder_interval_minutes,
     paused: f.paused,
   };
 }
@@ -74,9 +85,18 @@ function withPrefs(f: TaskInput, p: NewTaskPrefs): TaskInput {
   if (typeof p.time === 'string' && /^\d\d:\d\d$/.test(p.time)) out.time = p.time;
   if (typeof p.timezone === 'string' && p.timezone) out.timezone = p.timezone;
   if (typeof p.reminder_max === 'number') out.reminder_max = p.reminder_max;
-  if (typeof p.reminder_interval_hours === 'number' && p.reminder_interval_hours >= 1) out.reminder_interval_hours = p.reminder_interval_hours;
+  const every = p.reminder_interval_minutes ?? (p.reminder_interval_hours ?? 0) * 60;
+  if (intervalMinutes(splitInterval(every))) out.reminder_interval_minutes = every;
   if (typeof p.paused === 'boolean') out.paused = p.paused;
   return out;
+}
+
+// editInput is a saved task's form. The server also sends the reminder
+// interval in hours for older versions of the app; sent back, it would
+// count as a change of its own.
+function editInput(task: TaskDetail['task']): TaskInput {
+  const { reminder_interval_hours: _, ...input } = task.input as TaskInput & { reminder_interval_hours?: number };
+  return { ...input, weekdays: input.weekdays ?? [] };
 }
 
 const UNCHANGED = 'No changes to save.';
@@ -99,7 +119,7 @@ type Props = {
 export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: Props) {
   const t = useTheme();
   const [form, setForm] = useState<TaskInput>(() =>
-    editing ? { ...editing.task.input, weekdays: editing.task.input.weekdays ?? [] } : newInput(me)
+    editing ? editInput(editing.task) : newInput(me)
   );
   // The task as it was opened: an edit can't be saved until it differs.
   const [opened] = useState(() => (editing ? sameKey(form) : ''));
@@ -110,14 +130,22 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   // The follow-ups must fit before the task comes round again (see
   // reminders.ts): a count that doesn't is cut down, with a note saying so.
   // wanted is the count the user asked for: it comes back when the schedule
-  // changes so that it fits again. Nothing is cut while the repeat or hours
+  // changes so that it fits again. Nothing is cut while the repeat or interval
   // field is empty mid-typing.
   const [wanted, setWanted] = useState(form.reminder_max);
   const gap = gapHours(form);
-  const hours = form.reminder_interval_hours;
-  const fits = maxReminders(gap, hours);
-  const ready = (form.repeat === 'once' || form.every >= 1) && hours >= 1;
-  const cutText = ready && wanted > fits ? cutNote(wanted, fits, hours, gap) : '';
+  // The time between reminders as typed; the form holds it in minutes, 0
+  // while the count isn't one the unit allows.
+  const [every, setEveryState] = useState<Interval>(() => splitInterval(form.reminder_interval_minutes));
+  const setEvery = (v: Interval) => {
+    setEveryState(v);
+    set('reminder_interval_minutes', intervalMinutes(v));
+  };
+  const limits = LIMITS[every.unit];
+  const minutes = form.reminder_interval_minutes;
+  const fits = maxReminders(gap, minutes);
+  const ready = (form.repeat === 'once' || form.every >= 1) && minutes > 0;
+  const cutText = ready && wanted > fits ? cutNote(wanted, fits, minutes, gap) : '';
   useEffect(() => {
     if (!ready) return;
     const count = Math.min(wanted, fits);
@@ -153,8 +181,8 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
           ? 'Choose at least one day of the week.'
           : !form.timezone.trim()
             ? 'Choose a time zone.'
-            : !(form.reminder_interval_hours >= 1)
-              ? 'Hours between reminders must be at least 1.'
+            : !form.reminder_interval_minutes
+              ? `Time between reminders: ${limits.min} to ${limits.max} ${every.unit}${limits.step > 1 ? `, in steps of ${limits.step}` : ''}.`
               : editing && sameKey(form) === opened
                 ? UNCHANGED
                 : '';
@@ -172,6 +200,7 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
         const f = withPrefs(form, p);
         setForm((cur) => withPrefs(cur, p));
         setWanted(f.reminder_max);
+        setEveryState(splitInterval(f.reminder_interval_minutes));
       }
       restored.current = true;
     });
@@ -351,16 +380,25 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
               maxLength={2}
               style={styles.small}
             />
-            <Text style={{ color: t.fg }}>more, every</Text>
+            <Text style={{ color: t.fg }}>more times, every</Text>
+          </View>
+          <View style={styles.inline}>
+            <Step label="Less time between reminders" sign="−" off={every.count === limits.min} onPress={() => setEvery(stepInterval(every, -1))} />
             <Field
               label=""
-              value={String(form.reminder_interval_hours || '')}
-              onChangeText={(v) => set('reminder_interval_hours', num(v))}
+              accessibilityLabel={`Time between reminders, in ${every.unit}`}
+              value={String(every.count || '')}
+              onChangeText={(v) => setEvery({ ...every, count: Math.min(limits.max, Math.max(0, num(v))) })}
               keyboardType="number-pad"
               maxLength={3}
               style={styles.small}
             />
-            <Text style={{ color: t.fg }}>h</Text>
+            <Step label="More time between reminders" sign="+" off={every.count >= limits.max} onPress={() => setEvery(stepInterval(every, 1))} />
+          </View>
+          <View style={styles.wrapRow}>
+            {UNITS.map((u) => (
+              <Chip key={u} label={u} on={every.unit === u} onPress={() => setEvery(toUnit(every, u))} />
+            ))}
           </View>
           {cutText ? (
             <Text accessibilityRole="alert" style={[styles.cut, { backgroundColor: t.dueTint, borderLeftColor: t.due, color: t.fg }]}>
@@ -410,7 +448,25 @@ export function TaskFormScreen({ api, me, editing, onBack, onSaved, onError }: P
   );
 }
 
+// Step is a − or + button beside a count.
+function Step({ label, sign, off, onPress }: { label: string; sign: string; off: boolean; onPress: () => void }) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: off }}
+      disabled={off}
+      onPress={onPress}
+      style={({ pressed }) => [styles.step, { borderColor: t.accent, opacity: off ? 0.4 : pressed ? 0.6 : 1 }]}
+    >
+      <Text style={{ color: t.accent, fontSize: 22, lineHeight: 26 }}>{sign}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  step: { width: 44, height: 44, borderWidth: 1, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   cut: { marginTop: 8, padding: 8, borderLeftWidth: 4, borderRadius: 6, overflow: 'hidden' },
   wrap: { padding: 14, paddingBottom: 40 },
   wrapRow: { flexDirection: 'row', flexWrap: 'wrap', marginBottom: 8 },
