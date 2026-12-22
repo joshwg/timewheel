@@ -210,8 +210,11 @@ func (s *Store) AdminUpdateUser(id int64, a AdminUpdate) error {
 	})
 }
 
-// endAccess deletes a user's web sessions and app devices.
+// endAccess deletes a user's web sessions, app devices and emailed links.
 func endAccess(tx *sql.Tx, userID int64) error {
+	if _, err := tx.Exec("DELETE FROM email_links WHERE user_id = ?", userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID); err != nil {
 		return err
 	}
@@ -220,7 +223,7 @@ func endAccess(tx *sql.Tx, userID int64) error {
 }
 
 // SetPasswordHash sets a user's password hash and ends all their web
-// sessions and app devices.
+// sessions, app devices and emailed links.
 func (s *Store) SetPasswordHash(id int64, hash string) error {
 	return s.tx(func(tx *sql.Tx) error {
 		if err := affected(tx.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, id)); err != nil {

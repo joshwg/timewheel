@@ -31,6 +31,7 @@ import (
 	"golang.org/x/term"
 
 	"timewheel/internal/api"
+	"timewheel/internal/apk"
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
 	"timewheel/internal/live"
@@ -122,6 +123,31 @@ func checkDataDir(dir string) (string, error) {
 	return abs, nil
 }
 
+// checkAppDir makes sure the directory of the downloadable Android app, if
+// one is set, is apart from the data directory: one is public, the other
+// never is.
+func checkAppDir(appDir, dataDir string) error {
+	if appDir == "" {
+		return nil
+	}
+	abs, err := filepath.Abs(appDir)
+	if err != nil {
+		return err
+	}
+	app, err := resolveExisting(abs)
+	if err != nil {
+		return err
+	}
+	data, err := resolveExisting(dataDir)
+	if err != nil {
+		return err
+	}
+	if within(app, data) || within(data, app) {
+		return fmt.Errorf("TIMEWHEEL_APP_DIR %s overlaps the data directory %s; keep them apart", app, data)
+	}
+	return nil
+}
+
 // within reports whether path is dir or inside it.
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
@@ -135,6 +161,9 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	}
 	dir, err := checkDataDir(cfg.DataDir)
 	if err != nil {
+		return err
+	}
+	if err := checkAppDir(cfg.AppDir, dir); err != nil {
 		return err
 	}
 	st, err := store.Open(filepath.Join(dir, "timewheel.db"))
@@ -166,13 +195,18 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	}
 	taskSvc := &tasks.Service{Store: st, Notify: &notify.Dispatcher{Channels: channels, Log: logger}, BaseURL: cfg.BaseURL, Log: logger}
 
+	var app *apk.Offer
+	if cfg.AppDir != "" {
+		app = &apk.Offer{Dir: cfg.AppDir, SHA256: cfg.AppSHA256, Log: logger}
+	}
+
 	hub := live.New(st, logger)
 	site, err := web.New(web.Config{Store: st, Auth: authSvc, Tasks: taskSvc, Live: hub, DefaultTimezone: defaultTZ,
-		InsecureCookies: cfg.InsecureCookies, Version: version, Log: logger})
+		InsecureCookies: cfg.InsecureCookies, App: app, Version: version, Log: logger})
 	if err != nil {
 		return err
 	}
-	(&api.API{Store: st, Auth: authSvc, Tasks: taskSvc, Version: version, ClientIP: web.ClientIP, Log: logger}).Register(site.Mux)
+	(&api.API{Store: st, Auth: authSvc, Tasks: taskSvc, Version: version, App: app, ClientIP: web.ClientIP, Log: logger}).Register(site.Mux)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	var wg sync.WaitGroup
@@ -189,6 +223,11 @@ func run(logger *log.Logger, cfg config.Server, createAdmin string) error {
 	}
 	start(func() { taskSvc.Run(ctx) })
 	start(func() { hub.Run(ctx) })
+	start(func() { // checks the app now, not on someone's first request
+		if _, ok := app.Latest(); app != nil && !ok {
+			logger.Printf("android app: none to offer in %s", cfg.AppDir)
+		}
+	})
 	start(func() { cleanup(ctx, authSvc, logger) })
 
 	srv := &http.Server{Addr: cfg.Addr, Handler: site, ErrorLog: logger,

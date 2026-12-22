@@ -18,11 +18,12 @@ type Props = {
   onMe: (me: Me) => void;
   onBack: () => void;
   onChangePin: () => void;
+  onAbout: () => void;
   onSignOut: () => void;
   onError: (err: unknown) => void;
 };
 
-export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, onError }: Props) {
+export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onAbout, onSignOut, onError }: Props) {
   const t = useTheme();
   const u = me?.user;
   const [name, setName] = useState(u?.display_name ?? '');
@@ -149,8 +150,8 @@ export function SettingsScreen({ api, me, onMe, onBack, onChangePin, onSignOut, 
           <Button kind="ghost" title="Change PIN" onPress={onChangePin} />
         </Card>
 
+        <Button kind="ghost" title="About Timewheel" onPress={onAbout} style={{ marginBottom: 12 }} />
         <Button kind="danger" title="Sign out of this phone" onPress={onSignOut} />
-        <Hint style={{ marginTop: 16, textAlign: 'center' }}>Server {me?.server_version ?? ''}</Hint>
       </ScrollView>
     </KeyboardAvoidingView>
   );

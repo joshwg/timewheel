@@ -6,7 +6,11 @@ it's for get a push notification and an email. Reminders repeat until someone
 responds, up to a limit, and each step goes into the task's history.
 
 When a task is due there are three answers, on the Tasks list, the task's
-page, the app, and the phone notification's buttons:
+page, the app, and the phone notification's buttons (an email has Done and
+Skip):
+
+The buttons on a notification or in an email answer only the occurrence it was
+about: on an old one they are refused, rather than marking the next one done.
 
 - **Done**: it was done. On to the next occurrence.
 - **Tomorrow** ("Do tomorrow" on the task's page): put this occurrence off
@@ -42,6 +46,17 @@ comes round.
 - **Website login.** Username and password. The session cookie is hashed in
   the database, logins are throttled per username, and cross-site form posts
   are refused.
+- **Done and Skip in emails** work without logging in.
+  - Each email to each person has its own random link, stored only as a
+    hash. It can only answer that one occurrence of that one task, as the
+    person it was sent to; it doesn't log anyone in.
+  - The link opens a page that asks to confirm, and the button there does it.
+    Mail scanners that open links by themselves change nothing.
+  - It stops working once that occurrence is answered, put off or missed,
+    after 7 days (`TIMEWHEEL_EMAIL_LINK_LIFE`), or when the person changes
+    their password or email address, is disabled, or can't see the task any more.
+  - Anyone holding the email can use it, so don't forward one. Leave click
+    tracking off in Resend: it would route the links through Resend.
 - **App login.**
   - The app logs in once with the username and password, and the server
     issues a **device token**, kept in the phone's secure store.
@@ -65,6 +80,12 @@ The Tasks page is for today: **Today Activities** (what's due, and what's
 been done today, struck through with an **Undo**), **Upcoming** (everything
 coming up, soonest first, with a **Pause…** menu on each), and **Things I
 Did Today**. Paused and finished tasks aren't on it.
+
+Tasks are colour-coded by how far off they are, here, on Task Admin and in
+the app, with a coloured edge and a label: **Today** (amber; overdue too),
+**Tomorrow** (purple), **This week** (blue, the next 7 days), **This month**
+(teal, the next month), **Later** (plain, up to 3 months) and **Far away**
+(grey, more than 3 months).
 
 ## The Task Admin page
 
@@ -128,7 +149,7 @@ name; only the list's copy is numbered.
 
 ## Activity
 
-The **Activity** page shows what has happened in your family: tasks created, edited, done, put off until tomorrow, skipped, missed, paused and deleted; every reminder sent, with who got it and how; task list changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or task list they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
+The **Activity** page shows what has happened in your family: tasks created, edited, done, put off until tomorrow, skipped, missed, paused and deleted; every reminder sent, with who got it and how; task list changes and imports; and devices signed in, turned off or removed. Other people's private tasks and devices are left out. Entries stay after the task or task list they describe is deleted. The Tasks page (and the app's task list) ends with today's entries. An entry about an occurrence says when that occurrence was due. **Undo** is on a task's latest done or skipped of today; with two in one day, undo the newer first and the older one gets its Undo. Administrators can view one family, every family, or one person (from their user page). Changes an administrator makes for someone are marked "(administrator)".
 
 Open web pages keep themselves up to date. When something someone may see is logged (a task done, a reminder sent, a task list changed, a device added), the server tells their open pages over a Server-Sent Events stream (`GET /events`). Each page fetches itself and swaps in the parts that changed. It leaves alone anything being typed in, and only tabs on screen keep a stream open. These refreshes don't count as activity, so a tab left open still signs out after the idle timeout.
 
@@ -195,6 +216,14 @@ npx expo start          # needs a development build for push; see below
 
 On first run the login screen asks for the server address. To pre-fill it,
 build with `TIMEWHEEL_SERVER_URL=https://…`.
+
+**Settings → About Timewheel** shows the app's and the server's versions.
+When there is a later `VERSION` than the app's, the app says so once per
+version. Builds of the same `VERSION` count as equal, so raise it when a
+release needs a new app. On Android, if the server has the new APK
+(checked with `app/publish-apk.sh`, see [INSTALL.md](server/deploy/INSTALL.md)), the notice and
+the About page have an **Update app** button that downloads it, and the
+website's Account page links to it.
 
 ## One-time setup still to do
 

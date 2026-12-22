@@ -6,6 +6,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"timewheel/internal/tasks"
 )
 
 // TestDoneTodayAndUndo marks a task done on the website and checks it is
@@ -60,5 +63,40 @@ func TestDoneTodayAndUndo(t *testing.T) {
 	home = get("/")
 	if strings.Contains(home, `class="task done-today"`) || strings.Contains(home[strings.Index(home, `class="today"`):], "marked") {
 		t.Fatal("still done after Undo")
+	}
+}
+
+// TestHorizonAndVersion checks tasks are coded by how far off they are, on
+// the website and in the API, and that the footer has the version.
+func TestHorizonAndVersion(t *testing.T) {
+	e := newEnv(t)
+	ann, _, err := e.st.UserByName("ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := e.tasks.Create(ann, tasks.Input{Title: "Far one", Repeat: "once", Time: "09:00",
+		Start: now.AddDate(0, 6, 0).Format("2006-01-02"), Timezone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	c := e.browser("ann")
+	for _, p := range []string{"/", "/books"} {
+		res, err := c.Get(e.srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		for _, want := range []string{`class="task upcoming in-far"`, `<span class="hz hz-far">Far away</span>`, "Timewheel test</span></footer>"} {
+			if !strings.Contains(string(b), want) {
+				t.Errorf("%s lacks %s", p, want)
+			}
+		}
+	}
+	var list struct {
+		Tasks []struct{ Horizon string }
+	}
+	if code := e.call("GET", "/api/v1/tasks", e.appLogin("ann"), nil, &list); code != 200 || len(list.Tasks) != 1 || list.Tasks[0].Horizon != "far" {
+		t.Errorf("API: %d %+v", code, list)
 	}
 }

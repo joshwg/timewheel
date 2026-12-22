@@ -17,7 +17,7 @@ func (f *fixture) lines(u store.User, q ActivityQuery) []string {
 	}
 	var out []string
 	for i := len(list) - 1; i >= 0; i-- {
-		l := DescribeActivity(list[i])
+		l := DescribeActivity(u, list[i])
 		out = append(out, l.Who+" "+l.What)
 	}
 	return out
@@ -67,10 +67,10 @@ func TestActivityLogsTasksAndKeepsDeleted(t *testing.T) {
 		}
 	}
 	list, _, _ := f.svc.Activity(f.bob, ActivityQuery{Type: "notified"})
-	if len(list) != 1 || !strings.Contains(DescribeActivity(list[0]).Detail, "Sent to Ann: test; Bob: test") {
+	if len(list) != 1 || !strings.Contains(DescribeActivity(f.bob, list[0]).Detail, "Sent to Ann: test; Bob: test") {
 		t.Errorf("notifications = %+v", list)
 	}
-	if l := DescribeActivity(list[0]); l.Link != "" {
+	if l := DescribeActivity(f.bob, list[0]); l.Link != "" {
 		t.Errorf("a deleted task's entry links to %q", l.Link)
 	}
 	if got := f.lines(f.carl, ActivityQuery{}); has(got, "Water") {
@@ -137,4 +137,59 @@ func TestActivityPruneKeepsWhicheverIsMore(t *testing.T) {
 	if n, c := count(f.ann), count(f.carl); n != 10 || c != 5 {
 		t.Fatalf("keep 5: smiths %d, carl %d; want 10 and 5", n, c)
 	}
+}
+
+// TestActivityTellsOccurrencesApart: two occurrences done on one day show
+// their own due dates, and are undone newest first, down to the older one.
+func TestActivityTellsOccurrencesApart(t *testing.T) {
+	f := newFixture(t) // Tuesday Dec 8
+	id, err := f.svc.Create(f.ann, Input{Title: "Check in", Repeat: "weekly", Weekdays: []int{2}, Time: "09:00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.advance(time.Hour)
+	details := func() (out []string) {
+		t.Helper()
+		list, _, err := f.svc.Activity(f.ann, ActivityQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		can, err := f.svc.UndoableEntries(f.ann, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range list {
+			if a.Kind == store.EventCompleted {
+				d := DescribeActivity(f.ann, a).Detail
+				if can[a.ID] {
+					d += " [undo]"
+				}
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	want := func(w ...string) {
+		t.Helper()
+		if got := details(); strings.Join(got, "|") != strings.Join(w, "|") {
+			t.Fatalf("got %q, want %q", got, w)
+		}
+	}
+	f.svc.Complete(f.ann, id, "")
+	f.clock = f.clock.Add(time.Minute)
+	f.svc.Complete(f.ann, id, "early")
+	want("Due Tue Dec 15, 9:00 AM · Note: early [undo]", "Due Tue Dec 8, 9:00 AM")
+	if err := f.svc.Undo(f.ann, id); err != nil {
+		t.Fatal(err)
+	}
+	want("Due Tue Dec 8, 9:00 AM [undo]")
+	f.ann.Clock24 = true
+	want("Due Tue Dec 8, 09:00 [undo]")
+	if err := f.svc.Undo(f.ann, id); err != nil {
+		t.Fatal(err)
+	}
+	if due := f.task(id).State.DueAt; due == nil || due.Day() != 8 {
+		t.Fatalf("due %v, want Dec 8", due)
+	}
+	f.waitSent()
 }

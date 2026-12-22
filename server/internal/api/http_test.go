@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"timewheel/internal/api"
+	"timewheel/internal/apk"
 	"timewheel/internal/auth"
 	"timewheel/internal/live"
 	"timewheel/internal/notify"
@@ -37,9 +40,13 @@ type env struct {
 	auth   *auth.Service
 	pushed chan []byte // bodies the fake Expo push service received
 	tasks  *tasks.Service
+	appDir string // where the Android app to offer goes
 }
 
 const pw = "correct horse battery"
+
+// appContent is the only Android app file the test server may offer.
+const appContent = "PK app"
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -49,7 +56,7 @@ func newEnv(t *testing.T) *env {
 	}
 	t.Cleanup(func() { st.Close() })
 	quiet := log.New(io.Discard, "", 0)
-	e := &env{t: t, st: st, auth: &auth.Service{Store: st}, pushed: make(chan []byte, 10)}
+	e := &env{t: t, st: st, auth: &auth.Service{Store: st}, pushed: make(chan []byte, 10), appDir: t.TempDir()}
 	expo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		e.pushed <- b
@@ -58,13 +65,15 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(expo.Close)
 	e.tasks = &tasks.Service{Store: st, Log: quiet, BaseURL: "http://tw.test",
 		Notify: &notify.Dispatcher{Log: quiet, Channels: []notify.Channel{&notify.Push{Store: st, URL: expo.URL, Log: quiet}}}}
+	sum := sha256.Sum256([]byte(appContent))
+	app := &apk.Offer{Dir: e.appDir, SHA256: hex.EncodeToString(sum[:]), Log: quiet}
 	hub := live.New(st, quiet)
 	site, err := web.New(web.Config{Store: st, Auth: e.auth, Tasks: e.tasks, Live: hub, DefaultTimezone: "America/Denver",
-		InsecureCookies: true, Version: "test", Log: quiet})
+		InsecureCookies: true, App: app, Version: "test", Log: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
-	(&api.API{Store: st, Auth: e.auth, Tasks: e.tasks, Version: "test", ClientIP: web.ClientIP, Log: quiet}).Register(site.Mux)
+	(&api.API{Store: st, Auth: e.auth, Tasks: e.tasks, Version: "test", App: app, ClientIP: web.ClientIP, Log: quiet}).Register(site.Mux)
 	e.srv = httptest.NewServer(site)
 	t.Cleanup(e.srv.Close)
 	ctx, cancel := context.WithCancel(context.Background())

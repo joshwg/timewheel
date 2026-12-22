@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"timewheel/internal/apk"
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
 	"timewheel/internal/live"
@@ -52,8 +53,10 @@ type Config struct {
 	// InsecureCookies drops the Secure flag from the session cookie, for
 	// plain-HTTP development. Never in production.
 	InsecureCookies bool
-	Version         string
-	Log             *log.Logger
+	// App is the Android app to offer; nil for none.
+	App     *apk.Offer
+	Version string
+	Log     *log.Logger
 }
 
 // Server serves the website.
@@ -65,7 +68,7 @@ type Server struct {
 }
 
 // pageNames are the templates rendered inside layout.html.
-var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health", "books", "book", "activity"}
+var pageNames = []string{"login", "home", "task", "task_form", "account", "users", "user", "families", "privacy", "health", "books", "book", "activity", "email_link"}
 
 // New builds the website's routes and templates.
 func New(cfg Config) (*Server, error) {
@@ -100,6 +103,9 @@ func New(cfg Config) (*Server, error) {
 	m.HandleFunc("POST /login", s.login)
 	m.HandleFunc("POST /logout", s.logout)
 	m.HandleFunc("GET /privacy", s.privacyPage)
+	m.HandleFunc("GET "+apk.Path, s.androidApp)
+	m.HandleFunc("GET /email/{token}", s.emailLinkPage)
+	m.HandleFunc("POST /email/{token}", s.answerEmailLink)
 
 	m.HandleFunc("GET /{$}", s.user(s.home))
 	m.HandleFunc("GET /tasks/new", s.user(s.newTaskPage))
@@ -420,7 +426,9 @@ type page struct {
 	Msg   string      // a success message
 	Err   string      // an error message
 	Now   time.Time
-	Data  any // the page's own data
+	// Version is the server's, for the footer.
+	Version string
+	Data    any // the page's own data
 	// Dialog, when set, asks the user to confirm a change (see withDialog).
 	Dialog *confirmDialog
 }
@@ -477,7 +485,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	if p.Msg == "" {
 		p.Msg = messages[r.URL.Query().Get("msg")]
 	}
-	p.Now = time.Now()
+	p.Now, p.Version = time.Now(), s.cfg.Version
 	if d, ok := r.Context().Value(dialogKey{}).(*confirmDialog); ok && p.Dialog == nil {
 		p.Dialog = d
 	}
@@ -609,8 +617,10 @@ var funcs = template.FuncMap{
 		}
 		return relative(time.Until(*t))
 	},
-	"date":   func(t time.Time) string { return t.Format("2006-01-02") },
-	"status": func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
+	"date":         func(t time.Time) string { return t.Format("2006-01-02") },
+	"status":       func(t store.Task, now time.Time) string { return tasks.Status(t, now) },
+	"horizon":      tasks.Horizon,
+	"horizonLabel": func(h string) string { return tasks.HorizonLabels[h] },
 	"canPostpone": func(t store.Task, now time.Time) bool {
 		_, ok := tasks.PostponeTo(t, now)
 		return ok

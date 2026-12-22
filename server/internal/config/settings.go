@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 type Server struct {
 	DataDir         string // TIMEWHEEL_DATA: directory of timewheel.db, outside the binary's directory
 	Addr            string // TIMEWHEEL_ADDR: listen address
+	AppDir          string // TIMEWHEEL_APP_DIR: directory of the Android app to offer (timewheel-X.Y.Z.apk); "" for none
+	AppSHA256       string // TIMEWHEEL_APP_SHA256: SHA-256 of the one app file to offer, from app/publish-apk.sh
 	BaseURL         string // TIMEWHEEL_BASE_URL: the site's public address, for links in emails
 	DefaultTimezone string // TIMEWHEEL_DEFAULT_TZ: time zone of new users
 	InsecureCookies bool   // TIMEWHEEL_INSECURE_COOKIES=1: session cookie over plain HTTP (development only)
@@ -44,6 +47,8 @@ type intSetting struct {
 
 const day = 24 * time.Hour
 
+var sha256RE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 func durations() []durationSetting {
 	return []durationSetting{
 		{"TIMEWHEEL_SESSION_IDLE", &SessionIdle, 5 * time.Minute, 30 * day},
@@ -56,6 +61,7 @@ func durations() []durationSetting {
 		{"TIMEWHEEL_TASK_EVENT_RETENTION", &TaskEventRetention, 30 * day, 36500 * day},
 		{"TIMEWHEEL_ACTIVITY_RETENTION", &ActivityRetention, day, 36500 * day},
 		{"TIMEWHEEL_REMINDER_TICK", &ReminderTick, 5 * time.Second, 10 * time.Minute},
+		{"TIMEWHEEL_EMAIL_LINK_LIFE", &EmailLinkLife, time.Hour, 90 * day},
 		{"TIMEWHEEL_NOTIFY_SEND_TIMEOUT", &NotifySendTimeout, time.Second, 2 * time.Minute},
 		{"TIMEWHEEL_HTTP_READ_HEADER_TIMEOUT", &HTTPReadHeaderTimeout, time.Second, 10 * time.Minute},
 		{"TIMEWHEEL_HTTP_READ_TIMEOUT", &HTTPReadTimeout, time.Second, 10 * time.Minute},
@@ -80,6 +86,8 @@ func Load(getenv func(string) string) (Server, error) {
 	s := Server{
 		DataDir:         getenv("TIMEWHEEL_DATA"),
 		Addr:            or(getenv("TIMEWHEEL_ADDR"), "127.0.0.1:7001"),
+		AppDir:          getenv("TIMEWHEEL_APP_DIR"),
+		AppSHA256:       strings.ToLower(getenv("TIMEWHEEL_APP_SHA256")),
 		BaseURL:         or(getenv("TIMEWHEEL_BASE_URL"), "http://localhost:7001"),
 		DefaultTimezone: or(getenv("TIMEWHEEL_DEFAULT_TZ"), "America/Denver"),
 		ResendAPIKey:    getenv("RESEND_API_KEY"),
@@ -127,6 +135,12 @@ func Load(getenv func(string) string) (Server, error) {
 	}
 
 	// Settings that must agree with each other.
+	if s.AppSHA256 != "" && !sha256RE.MatchString(s.AppSHA256) {
+		errs = append(errs, fmt.Errorf("TIMEWHEEL_APP_SHA256 must be 64 hex digits, got %q", s.AppSHA256))
+	}
+	if (s.AppDir == "") != (s.AppSHA256 == "") {
+		errs = append(errs, errors.New("set both TIMEWHEEL_APP_DIR and TIMEWHEEL_APP_SHA256 to offer the Android app, or neither"))
+	}
 	if SessionMaxAge < SessionIdle {
 		errs = append(errs, fmt.Errorf("TIMEWHEEL_SESSION_MAX_AGE (%s) must be at least TIMEWHEEL_SESSION_IDLE (%s)", SessionMaxAge, SessionIdle))
 	}

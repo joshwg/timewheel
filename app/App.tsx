@@ -11,14 +11,16 @@
 import * as Notifications from 'expo-notifications';
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, StyleSheet, View } from 'react-native';
+import { Alert, AppState, BackHandler, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 import { Api, type Me, SignedOutError, type TaskDetail } from './src/api';
+import { APP_VERSION } from './src/appVersion';
 import { LOCK_AFTER_MS } from './src/config';
 import { dismissTask, intentOf, type NotificationAction, type NotificationIntent, registerForPush } from './src/notifications';
 import { BookScreen } from './src/screens/BookScreen';
 import { setClock24 } from './src/format';
+import { AboutScreen } from './src/screens/AboutScreen';
 import { ActivityScreen } from './src/screens/ActivityScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PinScreen } from './src/screens/PinScreen';
@@ -27,8 +29,9 @@ import { TaskDetailScreen } from './src/screens/TaskDetailScreen';
 import { TaskFormScreen } from './src/screens/TaskFormScreen';
 import { TaskAdminScreen } from './src/screens/TaskAdminScreen';
 import { TaskListScreen } from './src/screens/TaskListScreen';
-import { clearSession, hasPin, loadSession, saveSession, type Session } from './src/storage';
+import { clearSession, firstNotice, hasPin, loadSession, saveSession, type Session } from './src/storage';
 import { useTheme } from './src/theme';
+import { downloadUpdate, updateFor } from './src/update';
 
 type Phase = 'loading' | 'login' | 'pinSetup' | 'locked' | 'ready';
 
@@ -37,6 +40,7 @@ type Route =
   | { name: 'task'; id: number }
   | { name: 'form'; editing: TaskDetail | null }
   | { name: 'settings' }
+  | { name: 'about' }
   | { name: 'books' }
   | { name: 'activity' }
   | { name: 'book'; id: number | null } // null: a new book
@@ -133,14 +137,14 @@ function Main() {
       if (!s) return;
       if (intent.action) {
         const api = new Api(s.server, s.token);
-        const how: Record<NotificationAction, { send: (id: number) => Promise<TaskDetail>; did: string; doing: string }> = {
+        const how: Record<NotificationAction, { send: (id: number, note?: string, dueAt?: string) => Promise<TaskDetail>; did: string; doing: string }> = {
           done: { send: api.complete, did: 'Marked “%” done.', doing: 'mark it done' },
           postpone: { send: api.postpone, did: 'Put “%” off until tomorrow.', doing: 'put it off' },
           skip: { send: api.skip, did: 'Skipped “%” this time.', doing: 'skip it' },
         };
         const { send, did, doing } = how[intent.action];
         try {
-          const res = await send(intent.taskId);
+          const res = await send(intent.taskId, '', intent.dueAt);
           setBanner(did.replace('%', res.task.title));
           dismissTask(intent.taskId).catch(() => {});
           reload();
@@ -179,10 +183,28 @@ function Main() {
     return () => sub.remove();
   }, []);
 
+  // Says once per version that there is a newer one than this app.
+  const tellIfBehind = async (m: Me, server: string) => {
+    const update = updateFor(m);
+    if (!update || phaseRef.current !== 'ready' || !(await firstNotice(update.version).catch(() => false))) return;
+    const text = `Timewheel is now on version ${update.version} and this app is ${APP_VERSION}.`;
+    if (update.canDownload) {
+      Alert.alert('Update Timewheel', `${text} You can also update later, under Settings → About Timewheel.`, [
+        { text: 'Later', style: 'cancel' },
+        { text: 'Update app', onPress: () => downloadUpdate(server).catch(() => setBanner("Couldn't open the download.")) },
+      ]);
+    } else {
+      Alert.alert('Update Timewheel', `${text} Install the new version of the app to get what's new.`);
+    }
+  };
+
   // ---- once unlocked ----
   useEffect(() => {
     if (phase !== 'ready' || !api) return;
-    api.me().then(takeMe, onError);
+    api.me().then((m) => {
+      takeMe(m);
+      tellIfBehind(m, api.server);
+    }, onError);
     registerForPush(api);
     if (pendingOpen.current) {
       setStack([{ name: 'list' }, { name: 'task', id: pendingOpen.current }]);
@@ -340,10 +362,14 @@ function Main() {
             onMe={takeMe}
             onBack={pop}
             onChangePin={() => push({ name: 'pin' })}
+            onAbout={() => push({ name: 'about' })}
             onSignOut={() => signOut()}
             onError={onError}
           />
         );
+        break;
+      case 'about':
+        screen = <AboutScreen server={api.server} me={me} onBack={pop} />;
         break;
       case 'pin':
         screen = (

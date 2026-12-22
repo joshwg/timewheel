@@ -134,18 +134,18 @@ func ValidateUsername(name string) error {
 	return nil
 }
 
-// newToken returns a new random token and its hash.
-func newToken() (token, hash string, err error) {
+// NewToken returns a new random token and its hash.
+func NewToken() (token, hash string, err error) {
 	b := make([]byte, config.TokenBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", "", err
 	}
 	token = base64.RawURLEncoding.EncodeToString(b)
-	return token, hashToken(token), nil
+	return token, HashToken(token), nil
 }
 
-// hashToken is the database key of a token.
-func hashToken(token string) string {
+// HashToken is the database key of a token.
+func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
 }
@@ -244,7 +244,7 @@ func (s *Service) throttle(username string, now time.Time) (time.Duration, error
 
 // StartSession starts a browser session and returns its token.
 func (s *Service) StartSession(userID int64) (string, time.Time, error) {
-	token, hash, err := newToken()
+	token, hash, err := NewToken()
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -263,7 +263,7 @@ func (s *Service) Peek(token string) (store.Session, error) {
 		return store.Session{}, ErrNoSession
 	}
 	now := s.now()
-	sess, err := s.Store.SessionByHash(hashToken(token), now)
+	sess, err := s.Store.SessionByHash(HashToken(token), now)
 	if errors.Is(err, store.ErrNotFound) || err == nil && !now.Before(sess.CreatedAt.Add(config.SessionMaxAge)) {
 		return store.Session{}, ErrNoSession
 	}
@@ -274,7 +274,7 @@ func (s *Service) Authenticate(token string) (store.Session, error) {
 	if token == "" {
 		return store.Session{}, ErrNoSession
 	}
-	hash := hashToken(token)
+	hash := HashToken(token)
 	now := s.now()
 	sess, err := s.Store.SessionByHash(hash, now)
 	if errors.Is(err, store.ErrNotFound) {
@@ -307,7 +307,7 @@ func (s *Service) Logout(token string) error {
 	if token == "" {
 		return nil
 	}
-	return s.Store.DeleteSession(hashToken(token))
+	return s.Store.DeleteSession(HashToken(token))
 }
 
 // ---- app devices ----
@@ -315,7 +315,7 @@ func (s *Service) Logout(token string) error {
 // RegisterDevice records a newly signed-in phone and returns its token,
 // which the app keeps and sends as a bearer token.
 func (s *Service) RegisterDevice(userID int64, name, platform string) (string, store.Device, error) {
-	token, hash, err := newToken()
+	token, hash, err := NewToken()
 	if err != nil {
 		return "", store.Device{}, err
 	}
@@ -353,7 +353,7 @@ func (s *Service) AuthenticateDevice(token string) (store.Device, store.User, er
 		return store.Device{}, store.User{}, ErrNoSession
 	}
 	now := s.now()
-	d, u, err := s.Store.DeviceByHash(hashToken(token), now.Add(-config.DeviceIdleExpiry), now)
+	d, u, err := s.Store.DeviceByHash(HashToken(token), now.Add(-config.DeviceIdleExpiry), now)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Device{}, store.User{}, ErrNoSession
 	}

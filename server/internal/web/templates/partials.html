@@ -36,6 +36,10 @@
 </ol>
 {{end}}
 
+{{/* horizon is the coloured chip saying how far off a task is; given a
+     tasks.Horizon, "" for none. */}}
+{{define "horizon"}}{{if .}}<span class="hz hz-{{.}}">{{horizonLabel .}}</span>{{end}}{{end}}
+
 {{/* bookIcon is the small open-book mark for "in a task list". */}}
 {{define "editIcon"}}<svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>{{end}}
 {{define "bookIcon"}}<svg class="book-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5z"/><path d="M12 6v13.5"/></svg>{{end}}

@@ -330,7 +330,7 @@ func (a *API) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]ActivityJSON, 0, len(list))
 	for _, e := range list {
-		l := tasks.DescribeActivity(e)
+		l := tasks.DescribeActivity(from(r).User, e)
 		j := ActivityJSON{ID: e.ID, At: e.At, Who: l.Who, What: l.What, Detail: l.Detail, CanUndo: undo[e.ID]}
 		if e.Exists {
 			id := e.SubjectID

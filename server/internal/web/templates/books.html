@@ -73,7 +73,7 @@
   </p>
   <ul class="tasks admin-list">
   {{range $ts.List}}{{$s := status . $now}}{{$books := index $ts.InBooks .ID}}
-    <li class="task {{$s}}" data-task="{{.ID}}" data-title="{{.Title}}" data-books="{{range $i, $l := $books}}{{if $i}} {{end}}{{$l.Book.ID}}{{end}}" draggable="true">
+    <li class="task {{$s}}{{with horizon . $now}} in-{{.}}{{end}}" data-task="{{.ID}}" data-title="{{.Title}}" data-books="{{range $i, $l := $books}}{{if $i}} {{end}}{{$l.Book.ID}}{{end}}" draggable="true">
       <a class="task-main" href="/tasks/{{.ID}}">
         <span class="title">{{.Title}}</span>
         <span class="meta">{{describe .}}{{if .FamilyID}} · <span class="badge">{{if .AssigneeName}}{{.AssigneeName}}{{else}}Family{{end}}</span>{{end}}{{with $books}}
@@ -81,6 +81,7 @@
       </a>
       <span class="when">
         {{if eq $s "paused"}}Paused{{if .State.PausedUntil}} until {{untilDay .State.PausedUntil .Timezone}}{{end}}{{else if eq $s "finished"}}Finished{{else}}
+        {{template "horizon" (horizon . $now)}}
         <time title="{{when .State.DueAt .Timezone}}">{{relative .State.DueAt}}</time>
         <small>{{when .State.DueAt .Timezone}}</small>{{end}}
       </span>

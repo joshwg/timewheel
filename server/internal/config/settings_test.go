@@ -82,3 +82,20 @@ func TestLoadRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadAppNeedsItsHash(t *testing.T) {
+	keepDefaults(t)
+	sum := strings.Repeat("AB", 32)
+	for _, c := range []struct {
+		dir, sum string
+		ok       bool
+	}{{"", "", true}, {"/a", sum, true}, {"/a", "", false}, {"", sum, false}, {"/a", "abc", false}} {
+		s, err := Load(env(map[string]string{"TIMEWHEEL_APP_DIR": c.dir, "TIMEWHEEL_APP_SHA256": c.sum}))
+		if (err == nil) != c.ok {
+			t.Errorf("%q %q: %v", c.dir, c.sum, err)
+		}
+		if c.ok && s.AppSHA256 != strings.ToLower(c.sum) {
+			t.Errorf("hash %q", s.AppSHA256)
+		}
+	}
+}

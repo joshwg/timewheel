@@ -38,7 +38,11 @@ var emailHTML = template.Must(template.New("email").Parse(`<!doctype html>
 <html><body style="font-family:system-ui,sans-serif;color:#1d2433;line-height:1.5">
 <h2 style="margin:0 0 8px">{{.Title}}</h2>
 <p style="white-space:pre-wrap;margin:0 0 16px">{{.Body}}</p>
-{{with .URL}}<p><a href="{{.}}" style="display:inline-block;padding:8px 16px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none">Open in Timewheel</a></p>{{end}}
+{{if .DoneURL}}<p><a href="{{.DoneURL}}" style="display:inline-block;padding:8px 16px;margin-right:8px;background:#0f766e;color:#fff;border:1px solid #0f766e;border-radius:6px;text-decoration:none">Done</a>
+<a href="{{.SkipURL}}" style="display:inline-block;padding:8px 16px;color:#0f766e;border:1px solid #0f766e;border-radius:6px;text-decoration:none">Skip</a></p>
+{{with .URL}}<p><a href="{{.}}" style="color:#0f766e">Open in Timewheel</a></p>{{end}}
+<p style="color:#6b7280;font-size:13px">Done and Skip work without logging in, so don't forward this email.</p>
+{{else}}{{with .URL}}<p><a href="{{.}}" style="display:inline-block;padding:8px 16px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none">Open in Timewheel</a></p>{{end}}{{end}}
 <p style="color:#6b7280;font-size:13px">You get these because email reminders are on in your Timewheel account settings.</p>
 </body></html>`))
 
@@ -49,6 +53,10 @@ func (e *Email) Send(ctx context.Context, u store.User, m Message) (int, error) 
 		return 0, err
 	}
 	text := m.Body
+	if m.DoneURL != "" {
+		text += "\n\nDone: " + m.DoneURL + "\nSkip: " + m.SkipURL +
+			"\n(These work without logging in, so don't forward this email.)"
+	}
 	if m.URL != "" {
 		text += "\n\n" + m.URL
 	}

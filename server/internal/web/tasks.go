@@ -57,7 +57,7 @@ func (s *Server) renderHome(w http.ResponseWriter, r *http.Request, status int, 
 		s.serverError(w, err)
 		return
 	}
-	d.Today, d.TodayMore = activityRows(today, undoEntries), more
+	d.Today, d.TodayMore = activityRows(u, today, undoEntries), more
 	if d.InBooks, err = s.cfg.Tasks.BooksOf(u, taskIDs(list)); err != nil {
 		s.serverError(w, err)
 		return

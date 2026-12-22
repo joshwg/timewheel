@@ -38,7 +38,10 @@ type Activity struct {
 	SubjectID   int64
 	Kind        string // created, edited, notified, ...
 	Subject     string // the task's title, book's or device's name, at the time
-	Detail      string // who was notified and how, a completion note, ...
+	// DueAt is when the task occurrence it is about was due (for a
+	// postponed one, its new time); nil when it isn't about one.
+	DueAt  *time.Time
+	Detail string // who was notified and how, a completion note, ...
 	// Exists: the task or book is still there (listing only).
 	Exists bool
 }
@@ -63,14 +66,14 @@ func logActivity(tx *sql.Tx, a Activity) error {
 // entries are private. AsAdmin follows tasks.OnBehalf.
 func logTaskEvent(tx *sql.Tx, e Event) error {
 	_, err := tx.Exec(`INSERT INTO activity (at, family_id, owner_id, private, actor_id, actor_name, as_admin,
-		subject_type, subject_id, kind, subject, detail)
+		subject_type, subject_id, kind, subject, detail, due_at)
 		SELECT ?, COALESCE(t.family_id, o.family_id), t.owner_id, t.family_id IS NULL, a.id,
 			COALESCE(NULLIF(a.display_name, ''), a.username, ''),
 			COALESCE(a.is_admin = 1 AND a.id != t.owner_id
 				AND NOT (t.family_id IS NOT NULL AND a.family_id IS NOT NULL AND a.family_id = t.family_id), 0),
-			'task', t.id, ?, t.title, ?
+			'task', t.id, ?, t.title, ?, ?
 		FROM tasks t JOIN users o ON o.id = t.owner_id LEFT JOIN users a ON a.id = ?
-		WHERE t.id = ?`, ms(e.At), e.Kind, e.Note, idPtr(e.UserID), e.TaskID)
+		WHERE t.id = ?`, ms(e.At), e.Kind, e.Note, msPtr(e.DueAt), idPtr(e.UserID), e.TaskID)
 	return err
 }
 
@@ -138,7 +141,7 @@ func (s *Store) ListActivity(f ActivityFilter) ([]Activity, error) {
 		args = append(args, ms(f.Since))
 	}
 	q := `SELECT a.id, a.at, a.family_id, a.owner_id, a.private, a.actor_id, a.actor_name, a.as_admin,
-		a.subject_type, a.subject_id, a.kind, a.subject, a.detail,
+		a.subject_type, a.subject_id, a.kind, a.subject, a.detail, a.due_at,
 		CASE a.subject_type WHEN 'task' THEN EXISTS (SELECT 1 FROM tasks WHERE id = a.subject_id)
 			WHEN 'book' THEN EXISTS (SELECT 1 FROM books WHERE id = a.subject_id) ELSE 0 END
 		FROM activity a`
@@ -156,12 +159,13 @@ func (s *Store) ListActivity(f ActivityFilter) ([]Activity, error) {
 	for rows.Next() {
 		var a Activity
 		var at int64
-		var family, owner, actor sql.NullInt64
+		var family, owner, actor, due sql.NullInt64
 		if err := rows.Scan(&a.ID, &at, &family, &owner, &a.Private, &actor, &a.ActorName, &a.AsAdmin,
-			&a.SubjectType, &a.SubjectID, &a.Kind, &a.Subject, &a.Detail, &a.Exists); err != nil {
+			&a.SubjectType, &a.SubjectID, &a.Kind, &a.Subject, &a.Detail, &due, &a.Exists); err != nil {
 			return nil, err
 		}
 		a.At, a.FamilyID, a.OwnerID, a.ActorID = fromMS(at), idFromNull(family), idFromNull(owner), idFromNull(actor)
+		a.DueAt = fromNull(due)
 		out = append(out, a)
 	}
 	return out, rows.Err()

@@ -132,6 +132,9 @@ var (
 )
 
 const (
+	// AppDownloadTimeout bounds one download of the Android app.
+	AppDownloadTimeout = 30 * time.Minute
+
 	// LivePing is how often an open page's update stream gets a keep-alive
 	// (under Apache's 60 s proxy timeout), and when it checks the session
 	// is still good. LiveScanEvery is how often the hub looks for new
@@ -190,6 +193,11 @@ var (
 	// ReminderTick is how often the reminder loop looks for due tasks.
 	// TIMEWHEEL_REMINDER_TICK.
 	ReminderTick = 30 * time.Second
+
+	// EmailLinkLife is how long the Done and Skip links in an email work.
+	// They stop sooner when the occurrence is answered or missed.
+	// TIMEWHEEL_EMAIL_LINK_LIFE.
+	EmailLinkLife = 7 * 24 * time.Hour
 
 	// NotifySendTimeout bounds one call to a push or email provider.
 	// TIMEWHEEL_NOTIFY_SEND_TIMEOUT.

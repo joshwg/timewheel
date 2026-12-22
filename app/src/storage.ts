@@ -13,6 +13,7 @@ const KEYS = {
   pinSalt: 'tw.pinSalt',
   pinFails: 'tw.pinFails',
   biometric: 'tw.biometric',
+  updateNoticed: 'tw.updateNoticed',
 } as const;
 
 const opts: SecureStore.SecureStoreOptions = {
@@ -110,6 +111,16 @@ export async function biometricEnabled(): Promise<boolean> {
 export async function setBiometricEnabled(on: boolean): Promise<void> {
   if (on) await set(KEYS.biometric, '1');
   else await del(KEYS.biometric);
+}
+
+// ---- the update notice ----
+
+// firstNotice reports whether the phone hasn't yet been told about this
+// server version, and remembers that it now has. Signing out keeps it.
+export async function firstNotice(version: string): Promise<boolean> {
+  if ((await get(KEYS.updateNoticed)) === version) return false;
+  await set(KEYS.updateNoticed, version);
+  return true;
 }
 
 // ---- the new-task form's settings ----

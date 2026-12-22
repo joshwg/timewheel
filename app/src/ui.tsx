@@ -11,6 +11,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import type { Horizon, Task } from './api';
 import { type Theme, useTheme } from './theme';
 
 type ButtonProps = {
@@ -224,3 +225,42 @@ const styles = StyleSheet.create({
   headerTitle: { flex: 1, fontSize: 18, fontWeight: '700' },
   headerRight: { flexDirection: 'row', alignItems: 'center' },
 });
+
+// How far off a task is, as the website shows it: a stripe colour, and a
+// chip with the words.
+const HORIZONS: Record<Horizon, { label: string; stripe: keyof Theme; bg?: keyof Theme; fg: keyof Theme }> = {
+  today: { label: 'Today', stripe: 'due', bg: 'dueTint', fg: 'due' },
+  tomorrow: { label: 'Tomorrow', stripe: 'tomorrow', bg: 'tomorrowTint', fg: 'tomorrow' },
+  week: { label: 'This week', stripe: 'week', bg: 'weekTint', fg: 'week' },
+  month: { label: 'This month', stripe: 'accent', bg: 'accentTint', fg: 'accent' },
+  later: { label: 'Later', stripe: 'line', fg: 'muted' },
+  far: { label: 'Far away', stripe: 'far', bg: 'far', fg: 'card' },
+};
+
+// stripeColor is the colour of a task row's left edge.
+export function stripeColor(t: Theme, task: Pick<Task, 'status' | 'horizon'>): string {
+  const h = task.horizon ? HORIZONS[task.horizon] : undefined;
+  return h ? (t[h.stripe] as string) : statusColor(t, task.status);
+}
+
+export function HorizonChip({ horizon }: { horizon?: Horizon | '' }) {
+  const t = useTheme();
+  const h = horizon ? HORIZONS[horizon] : undefined;
+  if (!h) return null;
+  return (
+    <View
+      style={{
+        alignSelf: 'flex-start',
+        marginTop: 4,
+        paddingHorizontal: 8,
+        paddingVertical: 1,
+        borderRadius: 999,
+        borderWidth: 1,
+        borderColor: h.bg ? 'transparent' : t.line,
+        backgroundColor: h.bg ? (t[h.bg] as string) : 'transparent',
+      }}
+    >
+      <Text style={{ color: t[h.fg] as string, fontSize: 12, fontWeight: '600' }}>{h.label}</Text>
+    </View>
+  );
+}

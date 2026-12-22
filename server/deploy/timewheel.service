@@ -2,6 +2,7 @@
 #
 #   /var/lib/timewheel/             root:root       0755
 #   /var/lib/timewheel/server/      root:root       0755  the binary, pages built in
+#   /var/lib/timewheel/app/         root:root       0755  the Android app to offer (optional)
 #   /var/lib/timewheel/data/        timewheel       0700  the database; created by
 #                                                         systemd (StateDirectory=)
 #   /etc/timewheel/timewheel.env    root:root       0600  settings and secrets

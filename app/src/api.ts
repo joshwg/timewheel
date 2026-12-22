@@ -28,6 +28,8 @@ export type Me = {
   user: User;
   family: Family | null;
   server_version: string;
+  // The Android app the server offers, if any (absent from older servers).
+  android_app?: { version: string; size: number } | null;
 };
 
 export type Repeat = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
@@ -60,6 +62,8 @@ export type Task = {
   schedule: string;
   status: TaskStatus;
   due_at: string | null;
+  // How far off due_at is: '' when paused or finished (absent from older servers).
+  horizon?: Horizon | '';
   notified_at: string | null;
   // When a paused task resumes on its own (null: when someone resumes it;
   // absent from older servers).
@@ -85,6 +89,8 @@ export type Task = {
   // Today's done or skipped can still be undone (task list only).
   can_undo?: boolean;
 };
+
+export type Horizon = 'today' | 'tomorrow' | 'week' | 'month' | 'later' | 'far';
 
 export type TaskEvent = {
   kind: string;
@@ -278,13 +284,18 @@ export class Api {
   createTask = (input: TaskInput) => this.call<TaskDetail>('POST', '/api/v1/tasks', input);
   updateTask = (id: number, input: TaskInput) => this.call<TaskDetail>('PUT', `/api/v1/tasks/${id}`, input);
   deleteTask = (id: number) => this.call<void>('DELETE', `/api/v1/tasks/${id}`);
-  complete = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note });
-  skip = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note });
+  // complete, skip and postpone answer the current occurrence; with dueAt,
+  // only if that is when it is due (the server refuses otherwise).
+  complete = (id: number, note = '', dueAt?: string) =>
+    this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/complete`, { note, due_at: dueAt });
+  skip = (id: number, note = '', dueAt?: string) =>
+    this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/skip`, { note, due_at: dueAt });
   // undo takes back today's done or skipped: the task is due again, the
   // done comes off the log, and the people it's for are told.
   undo = (id: number) => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/undo`);
   // postpone puts the current occurrence off until tomorrow, same time.
-  postpone = (id: number, note = '') => this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/postpone`, { note });
+  postpone = (id: number, note = '', dueAt?: string) =>
+    this.call<TaskDetail>('POST', `/api/v1/tasks/${id}/postpone`, { note, due_at: dueAt });
   // setPaused resumes a task, or pauses it for as long as pause says
   // (until resumed when left out); pausing a paused one sets its new end.
   setPaused = (id: number, paused: boolean, pause?: PauseFor) =>

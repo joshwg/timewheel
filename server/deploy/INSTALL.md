@@ -6,6 +6,7 @@ Built by `./build.sh [amd64|arm64]` at the repo root into
 | What | Where | Why |
 |---|---|---|
 | Binary (pages built in) | `/var/lib/timewheel/server/timewheel` | owned by root; read-only to the service |
+| Android app to offer (optional) | `/var/lib/timewheel/app/timewheel-X.Y.Z.apk` | owned by root; public at `/app/timewheel.apk` |
 | Database | `/var/lib/timewheel/data/timewheel.db` | systemd `StateDirectory`, user `timewheel`, mode 0700 |
 | Settings and secrets | `/etc/timewheel/timewheel.env` | root, mode 0600, read by systemd |
 
@@ -48,6 +49,38 @@ curl -s https://timewheel.example.com/api/v1/health
 
 The database updates its own schema on start. A database from before 0.2.3 is refused: open it once with 0.2.3 first. Back it up with
 `sudo sqlite3 /var/lib/timewheel/data/timewheel.db ".backup /root/timewheel-$(date +%F).db"`.
+
+## Offer the Android app
+
+Phones on an older version then get an **Update app** button, and the Account
+page a download link. Anyone with the address can download it. iPhones update
+through TestFlight.
+
+For each app release, before upgrading the server (so the phones' one notice
+has the button):
+
+1. On your computer, raise `VERSION`, run `app/build.sh --android`, and
+   download the APK from the build's expo.dev page.
+2. Run `app/publish-apk.sh downloaded.apk`. It checks that the APK is
+   Timewheel, is this `VERSION`, is newer than the last release and is signed
+   with your key. It records the SHA-256 in `app/releases.txt` (commit that)
+   and leaves `dist/timewheel-X.Y.Z.apk`.
+3. Copy that file to the server and install it:
+
+   ```bash
+   sudo install -d -o root -g root -m 0755 /var/lib/timewheel/app
+   sudo install -o root -g root -m 0644 timewheel-X.Y.Z.apk /var/lib/timewheel/app/
+   ```
+4. In `/etc/timewheel/timewheel.env`, set `TIMEWHEEL_APP_DIR=/var/lib/timewheel/app`
+   and `TIMEWHEEL_APP_SHA256=` to the SHA-256 the script printed. Then
+   `sudo systemctl restart timewheel`.
+5. Check: `sudo journalctl -u timewheel | grep 'android app' | tail -3` says
+   `offering timewheel-X.Y.Z.apk`.
+
+The server hands out only a file with that SHA-256. Until step 4 it goes on
+offering the previous release. The setting is out of the service's own reach
+(it can't see `/etc/timewheel` or write the app directory), so taking over
+the service isn't enough to change the file it offers.
 
 ## Check that only the data directory is writable
 

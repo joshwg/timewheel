@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"timewheel/internal/apk"
 	"timewheel/internal/auth"
 	"timewheel/internal/notify"
 	"timewheel/internal/store"
@@ -90,6 +91,7 @@ type accountData struct {
 	Profile store.Profile
 	Devices []store.Device
 	Members []store.User
+	App     *apk.File // the Android app on offer, nil for none
 	// Tests are the "send a test" buttons, one per channel.
 	Tests []testButton
 	// Unsaved is set when the profile form shows a failed save's values.
@@ -102,6 +104,9 @@ func (s *Server) accountData(u store.User) (accountData, error) {
 	for _, t := range testKinds {
 		t.Blocked = s.cfg.Tasks.TestBlocked(u, t.Kind)
 		d.Tests = append(d.Tests, t)
+	}
+	if a, ok := s.cfg.App.Latest(); ok {
+		d.App = &a
 	}
 	var err error
 	if d.Devices, err = s.cfg.Store.UserDevices(u.ID); err != nil {

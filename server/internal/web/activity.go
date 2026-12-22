@@ -21,12 +21,12 @@ type activityRow struct {
 	UndoTask int64
 }
 
-// activityRows words list's entries; undo says which can be undone (see
+// activityRows words list's entries for u; undo says which can be undone (see
 // tasks.Service.UndoableEntries).
-func activityRows(list []store.Activity, undo map[int64]bool) []activityRow {
+func activityRows(u store.User, list []store.Activity, undo map[int64]bool) []activityRow {
 	out := make([]activityRow, 0, len(list))
 	for _, a := range list {
-		row := activityRow{At: a.At, ActivityLine: tasks.DescribeActivity(a)}
+		row := activityRow{At: a.At, ActivityLine: tasks.DescribeActivity(u, a)}
 		if undo[a.ID] {
 			row.UndoTask = a.SubjectID
 		}
@@ -71,7 +71,7 @@ func (s *Server) activityPage(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	d := activityData{Rows: activityRows(list, undo), IsAdmin: u.IsAdmin, FamilyID: q.FamilyID, All: q.All, Type: q.Type, Q: q.Search}
+	d := activityData{Rows: activityRows(u, list, undo), IsAdmin: u.IsAdmin, FamilyID: q.FamilyID, All: q.All, Type: q.Type, Q: q.Search}
 	if q.UserID != 0 {
 		who, err := s.cfg.Store.User(q.UserID)
 		if err == nil {

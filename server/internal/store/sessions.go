@@ -204,7 +204,7 @@ func (s *Store) FailedLogins(username string, since time.Time) (int, time.Time, 
 	return n, fromMS(last.Int64), nil
 }
 
-// Cleanup deletes expired sessions, devices unused since deviceSince,
+// Cleanup deletes expired sessions and email links, devices unused since deviceSince,
 // login attempts before attemptsBefore, task history before eventsBefore,
 // and activity entries before activityBefore beyond each family's newest
 // activityKeep.
@@ -214,6 +214,7 @@ func (s *Store) Cleanup(now, deviceSince, attemptsBefore, eventsBefore, activity
 		arg time.Time
 	}{
 		{"DELETE FROM sessions WHERE expires_at <= ?", now},
+		{"DELETE FROM email_links WHERE expires_at <= ?", now},
 		{"DELETE FROM devices WHERE last_seen_at <= ?", deviceSince},
 		{"DELETE FROM login_attempts WHERE attempted_at < ?", attemptsBefore},
 		{"DELETE FROM task_events WHERE at < ?", eventsBefore},

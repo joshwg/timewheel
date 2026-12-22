@@ -13,7 +13,7 @@ import { relative, when } from '../format';
 import { PauseMenu } from '../PauseMenu';
 import { dismissTask } from '../notifications';
 import { useTheme } from '../theme';
-import { BookIcon, Button, ErrorText, Header, Hint, statusColor } from '../ui';
+import { BookIcon, Button, ErrorText, Header, Hint, HorizonChip, statusColor, stripeColor } from '../ui';
 import { ActivityList } from '../ActivityList';
 
 type Props = {
@@ -235,7 +235,7 @@ export function TaskListScreen({
                 {
                   backgroundColor: item.status === 'due' || item.status === 'overdue' ? t.dueTint : t.card,
                   borderColor: t.line,
-                  borderLeftColor: statusColor(t, item.status),
+                  borderLeftColor: stripeColor(t, item),
                   opacity: pressed ? 0.7 : 1,
                 },
               ]}
@@ -256,6 +256,7 @@ export function TaskListScreen({
                     </Text>
                   </View>
                 ) : null}
+                <HorizonChip horizon={item.horizon} />
                 <Text
                   style={{
                     color: statusColor(t, item.status),

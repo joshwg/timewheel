@@ -24,7 +24,7 @@ import {
 import { pausedText, relative, when } from '../format';
 import { PauseMenu } from '../PauseMenu';
 import { useTheme } from '../theme';
-import { BookIcon, Button, Chip, ErrorText, Header, Hint, statusColor } from '../ui';
+import { BookIcon, Button, Chip, ErrorText, Header, Hint, HorizonChip, statusColor, stripeColor } from '../ui';
 
 type Props = {
   api: Api;
@@ -217,7 +217,7 @@ export function TaskAdminScreen({
         {
           backgroundColor: item.status === 'due' || item.status === 'overdue' ? t.dueTint : t.card,
           borderColor: t.line,
-          borderLeftColor: statusColor(t, item.status),
+          borderLeftColor: stripeColor(t, item),
           opacity: pressed ? 0.7 : item.status === 'paused' || item.status === 'finished' ? 0.8 : 1,
         },
       ]}
@@ -237,6 +237,7 @@ export function TaskAdminScreen({
           </Text>
         </View>
       ) : null}
+      <HorizonChip horizon={item.horizon} />
       <Text style={{ color: statusColor(t, item.status), fontSize: 13, marginTop: 2 }}>
         {item.status === 'paused'
           ? pausedText(item.paused_until, item.timezone)

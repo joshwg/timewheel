@@ -391,12 +391,23 @@ func MaxReminders(r schedule.Rule, hours int) int {
 // Complete marks the task's current occurrence done (even before it is
 // due) and moves to the next.
 func (s *Service) Complete(u store.User, id int64, note string) error {
-	return s.finish(u, id, store.EventCompleted, note)
+	return s.finish(u, id, store.EventCompleted, note, nil)
 }
 
 // Skip passes over the current occurrence without doing it.
 func (s *Service) Skip(u store.User, id int64, note string) error {
-	return s.finish(u, id, store.EventSkipped, note)
+	return s.finish(u, id, store.EventSkipped, note, nil)
+}
+
+// Answer completes, skips or postpones (kind store.EventCompleted,
+// EventSkipped or EventPostponed) the task's occurrence due at due, and
+// only that one: if it isn't the current one, it returns ErrMovedOn. It is
+// for answers to a notification, which may be an old one.
+func (s *Service) Answer(u store.User, id int64, kind, note string, due time.Time) error {
+	if kind == store.EventPostponed {
+		return s.postpone(u, id, note, &due)
+	}
+	return s.finish(u, id, kind, note, &due)
 }
 
 // PostponeTo says when Postpone would move t's current occurrence: to
@@ -419,6 +430,11 @@ func PostponeTo(t store.Task, now time.Time) (time.Time, bool) {
 // reminders starting over. An occurrence of a repeating task that falls
 // before then is absorbed into it, not missed.
 func (s *Service) Postpone(u store.User, id int64, note string) error {
+	return s.postpone(u, id, note, nil)
+}
+
+// postpone does Postpone; only is as for finish.
+func (s *Service) postpone(u store.User, id int64, note string, only *time.Time) error {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > config.TaskEventNoteMaxLength {
 		return invalid("note must be at most %d characters", config.TaskEventNoteMaxLength)
@@ -430,6 +446,9 @@ func (s *Service) Postpone(u store.User, id int64, note string) error {
 		}
 		if t.State.DueAt == nil {
 			return ErrNothingDue
+		}
+		if only != nil && !t.State.DueAt.Equal(*only) {
+			return ErrMovedOn
 		}
 		now := s.now()
 		to, ok := PostponeTo(t, now)
@@ -449,7 +468,10 @@ func (s *Service) Postpone(u store.User, id int64, note string) error {
 	return store.ErrConflict
 }
 
-func (s *Service) finish(u store.User, id int64, kind, note string) error {
+// finish closes the task's current occurrence as kind (done or skipped).
+// With only set, it does so only if that is when the current occurrence is
+// due, and otherwise returns ErrMovedOn.
+func (s *Service) finish(u store.User, id int64, kind, note string, only *time.Time) error {
 	note = strings.TrimSpace(note)
 	if utf8.RuneCountInString(note) > config.TaskEventNoteMaxLength {
 		return invalid("note must be at most %d characters", config.TaskEventNoteMaxLength)
@@ -461,6 +483,9 @@ func (s *Service) finish(u store.User, id int64, kind, note string) error {
 		}
 		if t.State.DueAt == nil {
 			return ErrNothingDue
+		}
+		if only != nil && !t.State.DueAt.Equal(*only) {
+			return ErrMovedOn
 		}
 		now := s.now()
 		after := *t.State.DueAt
@@ -617,8 +642,9 @@ func (s *Service) announceUndo(ctx context.Context, t store.Task, due time.Time,
 		what = "skipping it"
 	}
 	s.Notify.SendEach(ctx, users, func(r store.User) notify.Message {
-		m := notify.Message{Title: "Undone: " + t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		m := notify.Message{Title: "Undone: " + t.Title, TaskID: t.ID, DueAt: &due, URL: s.TaskURL(t.ID)}
 		m.Body = fmt.Sprintf("%s undid %s. It's waiting to be done again (due %s).", who, what, FormatWhen(due, t.Timezone, r.Clock24))
+		s.addEmailLinks(&m, r, t, due)
 		if t.AssigneeName != "" && t.FamilyID != nil {
 			m.Body += " Assigned to " + t.AssigneeName + "."
 		}
@@ -976,7 +1002,7 @@ func (s *Service) endPause(ctx context.Context, t store.Task, now time.Time) err
 		return nil
 	}
 	s.Notify.SendEach(ctx, users, func(u store.User) notify.Message {
-		m := notify.Message{Title: "Resumed: " + t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		m := notify.Message{Title: "Resumed: " + t.Title, TaskID: t.ID, DueAt: next.DueAt, URL: s.TaskURL(t.ID)}
 		if next.DueAt != nil {
 			m.Body = "Its pause is over. Next: " + FormatWhen(*next.DueAt, t.Timezone, u.Clock24) + "."
 		} else {
@@ -1052,7 +1078,7 @@ func (s *Service) announce(ctx context.Context, t store.Task, due time.Time, rem
 	}
 	// Each person gets the due time on their own clock.
 	return s.Notify.SendEach(ctx, users, func(u store.User) notify.Message {
-		m := notify.Message{Title: t.Title, TaskID: t.ID, URL: s.TaskURL(t.ID)}
+		m := notify.Message{Title: t.Title, TaskID: t.ID, DueAt: &due, URL: s.TaskURL(t.ID)}
 		when := FormatWhen(due, t.Timezone, u.Clock24)
 		if reminder {
 			m.Title = "Reminder: " + t.Title
@@ -1066,6 +1092,7 @@ func (s *Service) announce(ctx context.Context, t store.Task, due time.Time, rem
 		if t.Notes != "" {
 			m.Body += "\n\n" + t.Notes
 		}
+		s.addEmailLinks(&m, u, t, due)
 		return m
 	})
 }

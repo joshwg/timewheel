@@ -199,7 +199,7 @@ func (s *Service) DoneToday(u store.User) (map[int64]bool, error) {
 // ---- wording ----
 
 // ActivityLine is an entry in words: Who did What; Link (when not "")
-// opens what it was about; Detail adds who was notified, a note, ...
+// opens what it was about; Detail adds which occurrence (its due time), who was notified, a note, ...
 type ActivityLine struct {
 	Who    string
 	What   string
@@ -207,8 +207,9 @@ type ActivityLine struct {
 	Detail string
 }
 
-// DescribeActivity puts an entry into words.
-func DescribeActivity(a store.Activity) ActivityLine {
+// DescribeActivity puts an entry into words for u: times are in their time
+// zone and on their clock.
+func DescribeActivity(u store.User, a store.Activity) ActivityLine {
 	l := ActivityLine{Who: a.ActorName, Detail: a.Detail}
 	if a.ActorID == nil && a.ActorName == "" {
 		l.Who = "Timewheel"
@@ -240,6 +241,16 @@ func DescribeActivity(a store.Activity) ActivityLine {
 		}
 		if a.Kind == store.EventNotified || a.Kind == store.EventReminded {
 			l.Detail = "Sent to " + a.Detail
+		}
+		if a.DueAt != nil {
+			due := "Due " + FormatWhen(*a.DueAt, u.Timezone, u.Clock24)
+			if a.Kind == store.EventPostponed {
+				due = "Now due " + FormatWhen(*a.DueAt, u.Timezone, u.Clock24)
+			}
+			if l.Detail != "" {
+				due += " · "
+			}
+			l.Detail = due + l.Detail
 		}
 	case store.SubjectBook:
 		if a.Exists {

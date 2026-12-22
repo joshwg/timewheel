@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"timewheel/internal/store"
 )
@@ -17,10 +18,17 @@ import (
 type Message struct {
 	Title string
 	Body  string
-	// TaskID, when set, lets the app open the task and offer Done.
+	// TaskID, when set, lets the app open the task.
 	TaskID int64
+	// DueAt, when set, is the occurrence it is about: the app then offers
+	// Done, Tomorrow and Skip, which answer only that one.
+	DueAt *time.Time
 	// URL is the task's page on the website, for email.
 	URL string
+	// DoneURL and SkipURL, when set, are the email's Done and Skip links.
+	// They work without a login, so they go only in this user's email:
+	// never log them or send them on another channel.
+	DoneURL, SkipURL string
 }
 
 // Channel is a way of reaching a person.

@@ -238,6 +238,26 @@ var migrations = []string{
 	// 7: a pause can end on its own: paused_until is when (nil: paused
 	// until someone resumes it).
 	`ALTER TABLE tasks ADD COLUMN paused_until INTEGER;`,
+	// 8: the Done and Skip links in reminder emails. email is the address
+	// a link was sent to: it stops working if the user's address changes.
+	`CREATE TABLE email_links (
+		token_hash TEXT    PRIMARY KEY,
+		user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		email      TEXT    NOT NULL,
+		task_id    INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		due_at     INTEGER NOT NULL,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX email_links_expires ON email_links(expires_at);
+	CREATE INDEX email_links_user ON email_links(user_id);
+	CREATE INDEX email_links_task ON email_links(task_id);`,
+	// 9: activity entries keep the due time of the occurrence they are
+	// about, filled in for past ones from the history of tasks that remain.
+	`ALTER TABLE activity ADD COLUMN due_at INTEGER;
+	UPDATE activity SET due_at = (SELECT e.due_at FROM task_events e
+		WHERE e.task_id = activity.subject_id AND e.at = activity.at AND e.kind = activity.kind
+		ORDER BY e.id DESC LIMIT 1) WHERE subject_type = 'task';`,
 }
 
 // Open opens (creating if missing) the database at path and brings its

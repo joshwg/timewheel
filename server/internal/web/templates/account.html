@@ -41,6 +41,7 @@
 <section class="card" data-live="devices">
   <h2>Phones and tablets</h2>
   {{template "devices" (devicesAt .Data.Devices "/account")}}
+  {{with .Data.App}}<p><a class="button ghost" href="/app/timewheel.apk">Get the Android app</a> <small class="hint">Version {{.Version}}. Open this page on the phone to install it.</small></p>{{end}}
 </section>
 {{with .Data.Members}}
 <section class="card">

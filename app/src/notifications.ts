@@ -75,20 +75,23 @@ export async function registerForPush(api: Api): Promise<{ status: PushStatus; d
 }
 
 // What a tapped notification asks for: to open the task (action null), or
-// one of its buttons.
+// one of its buttons, for the occurrence due at dueAt.
 export type NotificationAction = 'done' | 'postpone' | 'skip';
-export type NotificationIntent = { taskId: number; action: NotificationAction | null };
+export type NotificationIntent = { taskId: number; action: NotificationAction | null; dueAt?: string };
 
 const actions: Record<string, NotificationAction> = { [ACTION_DONE]: 'done', [ACTION_POSTPONE]: 'postpone', [ACTION_SKIP]: 'skip' };
 
 // intentOf reads a notification response: which task, and which button
-// was pressed (none when the notification itself was tapped).
+// was pressed (none when the notification itself was tapped). A button on a
+// notification that doesn't say which occurrence it is about (sent before
+// the server did) only opens the task: it might be an old one.
 export function intentOf(response: Notifications.NotificationResponse | null): NotificationIntent | null {
   if (!response) return null;
-  const data = response.notification.request.content.data as { taskId?: unknown } | undefined;
+  const data = response.notification.request.content.data as { taskId?: unknown; dueAt?: unknown } | undefined;
   const taskId = typeof data?.taskId === 'number' ? data.taskId : Number(data?.taskId);
   if (!Number.isFinite(taskId) || taskId <= 0) return null;
-  return { taskId, action: actions[response.actionIdentifier] ?? null };
+  if (typeof data?.dueAt !== 'string') return { taskId, action: null };
+  return { taskId, action: actions[response.actionIdentifier] ?? null, dueAt: data.dueAt };
 }
 
 // Dismisses a task's notifications once it has been dealt with.

@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"timewheel/internal/config"
 	"timewheel/internal/store"
@@ -80,8 +81,11 @@ func (p *Push) Send(ctx context.Context, u store.User, m Message) (int, error) {
 	}
 	msg := expoMessage{To: tokens, Title: m.Title, Body: m.Body, Sound: "default", Priority: "high", ChannelID: PushChannelID}
 	if m.TaskID != 0 {
-		msg.CategoryID = PushCategory
 		msg.Data = map[string]any{"taskId": m.TaskID}
+		if m.DueAt != nil {
+			msg.CategoryID = PushCategory
+			msg.Data["dueAt"] = m.DueAt.UTC().Format(time.RFC3339Nano)
+		}
 	}
 	body, err := json.Marshal([]expoMessage{msg})
 	if err != nil {

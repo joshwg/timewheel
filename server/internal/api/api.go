@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"timewheel/internal/apk"
 	"timewheel/internal/auth"
 	"timewheel/internal/config"
 	"timewheel/internal/store"
@@ -30,6 +31,8 @@ type API struct {
 	Auth    *auth.Service
 	Tasks   *tasks.Service
 	Version string
+	// App is the Android app to offer; nil for none.
+	App *apk.Offer
 	// ClientIP finds the address a request came from (behind the proxy).
 	ClientIP func(*http.Request) string
 	Log      *log.Logger
@@ -162,7 +165,7 @@ func (a *API) taskError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "no such task")
 	case errors.Is(err, tasks.ErrForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrCantUndo), errors.Is(err, store.ErrConflict):
+	case errors.Is(err, tasks.ErrNothingDue), errors.Is(err, tasks.ErrCantUndo), errors.Is(err, tasks.ErrMovedOn), errors.Is(err, store.ErrConflict):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		a.serverError(w, err)
@@ -212,12 +215,14 @@ type FamilyJSON struct {
 // TaskJSON is a task as the app sees it. Times are RFC 3339; Input is
 // what the edit form starts from.
 type TaskJSON struct {
-	ID         int64      `json:"id"`
-	Title      string     `json:"title"`
-	Notes      string     `json:"notes"`
-	Schedule   string     `json:"schedule"`
-	Status     string     `json:"status"`
-	DueAt      *time.Time `json:"due_at"`
+	ID       int64      `json:"id"`
+	Title    string     `json:"title"`
+	Notes    string     `json:"notes"`
+	Schedule string     `json:"schedule"`
+	Status   string     `json:"status"`
+	DueAt    *time.Time `json:"due_at"`
+	// Horizon is how far off DueAt is, for colour coding (tasks.Horizon).
+	Horizon    string     `json:"horizon"`
 	NotifiedAt *time.Time `json:"notified_at"`
 	// PausedUntil is when a paused task resumes on its own (null: when
 	// someone resumes it, or not paused).
@@ -262,7 +267,7 @@ func taskJSON(u store.User, t store.Task, now time.Time, links []store.BookLink)
 	}
 	_, postpone := tasks.PostponeTo(t, now)
 	return TaskJSON{ID: t.ID, Title: t.Title, Notes: t.Notes, Schedule: t.Rule.Describe(u.Clock24), Status: tasks.Status(t, now),
-		DueAt: t.State.DueAt, NotifiedAt: t.State.NotifiedAt, PausedUntil: t.State.PausedUntil, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
+		DueAt: t.State.DueAt, Horizon: tasks.Horizon(t, now), NotifiedAt: t.State.NotifiedAt, PausedUntil: t.State.PausedUntil, RemindersSent: t.State.RemindersSent, Timezone: t.Timezone,
 		Shared: t.FamilyID != nil, FamilyName: t.FamilyName, AssigneeID: t.AssigneeID, AssigneeName: t.AssigneeName,
 		OwnerID: t.OwnerID, OwnerName: t.OwnerName, CanDelete: tasks.CanDelete(u, t), CanPostpone: postpone, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Books: books, Input: tasks.InputFor(t)}
 }
@@ -331,7 +336,10 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) meJSON(u store.User) (map[string]any, error) {
-	out := map[string]any{"user": userJSON(u), "family": nil, "server_version": a.Version}
+	out := map[string]any{"user": userJSON(u), "family": nil, "server_version": a.Version, "android_app": nil}
+	if f, ok := a.App.Latest(); ok { // served at apk.Path
+		out["android_app"] = map[string]any{"version": f.Version, "size": f.Size}
+	}
 	if u.FamilyID != nil {
 		members, err := a.Store.FamilyMembers(*u.FamilyID)
 		if err != nil {
@@ -549,11 +557,11 @@ func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) completeTask(w http.ResponseWriter, r *http.Request) {
-	a.finish(w, r, a.Tasks.Complete)
+	a.finish(w, r, store.EventCompleted, a.Tasks.Complete)
 }
 
 func (a *API) skipTask(w http.ResponseWriter, r *http.Request) {
-	a.finish(w, r, a.Tasks.Skip)
+	a.finish(w, r, store.EventSkipped, a.Tasks.Skip)
 }
 
 // undoTask takes back today's done or skipped (tasks.Service.Undo).
@@ -567,17 +575,24 @@ func (a *API) undoTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) postponeTask(w http.ResponseWriter, r *http.Request) {
-	a.finish(w, r, a.Tasks.Postpone)
+	a.finish(w, r, store.EventPostponed, a.Tasks.Postpone)
 }
 
-func (a *API) finish(w http.ResponseWriter, r *http.Request, fn func(store.User, int64, string) error) {
+// finish answers a task's current occurrence with fn; or, when the request
+// says which occurrence it means (due_at, from a notification), that one
+// only, as kind.
+func (a *API) finish(w http.ResponseWriter, r *http.Request, kind string, fn func(store.User, int64, string) error) {
 	var in struct {
-		Note string `json:"note"`
+		Note  string     `json:"note"`
+		DueAt *time.Time `json:"due_at"`
 	}
 	if r.ContentLength != 0 && !read(w, r, &in) {
 		return
 	}
 	u := from(r).User
+	if in.DueAt != nil {
+		fn = func(u store.User, id int64, note string) error { return a.Tasks.Answer(u, id, kind, note, *in.DueAt) }
+	}
 	if err := fn(u, pathID(r), in.Note); err != nil {
 		a.taskError(w, err)
 		return

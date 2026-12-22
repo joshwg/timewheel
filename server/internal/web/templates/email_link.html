@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="card narrow center">
+  <h1>{{with .Data.Title}}{{.}}{{else}}Reminder{{end}}</h1>
+  {{if .Data.Ask}}
+  <p>Due {{.Data.When}}. Answering as {{.Data.Who}}.</p>
+  <form method="post" action="{{.Data.Path}}" class="row">
+    <button name="do" value="done"{{if .Data.Skip}} class="ghost"{{end}}>Mark done</button>
+    <button name="do" value="skip"{{if not .Data.Skip}} class="ghost"{{end}}>Skip this time</button>
+  </form>
+  {{end}}
+  <p class="hint"><a href="{{if .Data.TaskID}}/tasks/{{.Data.TaskID}}{{else}}/{{end}}">Open in Timewheel</a></p>
+</section>
+{{end}}
